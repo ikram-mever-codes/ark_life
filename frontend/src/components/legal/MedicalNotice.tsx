@@ -8,7 +8,7 @@ export default function MedicalNotice({ className = "" }: { className?: string }
   return (
     <p
       role="note"
-      className={`flex items-start gap-1.5 text-[11px] leading-snug text-foreground-muted ${className}`}
+      className={`flex items-start gap-1.5 text-meta leading-snug text-foreground-muted ${className}`}
     >
       <Info size={12} className="mt-[1px] shrink-0 text-primary/80" />
       <span>

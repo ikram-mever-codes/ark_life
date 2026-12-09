@@ -24,6 +24,9 @@ const LayoutProvider = ({ children }: { children: ReactNode }) => {
   ];
 
   const shouldRenderLayout = !excludedPaths.includes(pathname || "");
+  // Avatar pages have their own 64px dashboard header (TwinNav): don't stack
+  // the global header on top of it.
+  const isTwinPage = /^\/avatars\/[^/]+(\/chat)?\/?$/.test(pathname || "");
 
   return (
     <Provider store={store}>
@@ -59,9 +62,7 @@ const LayoutProvider = ({ children }: { children: ReactNode }) => {
           {/* Main Content Area */}
           <div className="flex-1 min-w-0 flex flex-col">
             {/* Header - Fixed at top */}
-            <header className="sticky top-0 z-50">
-              <Header />
-            </header>
+            {!isTwinPage && <Header />}
 
             {/* Main Content */}
             <main className="flex-1 p-6 px-0 py-0">

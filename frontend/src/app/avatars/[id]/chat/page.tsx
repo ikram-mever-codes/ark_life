@@ -1,6 +1,15 @@
 "use client";
+// ═══════════════════════════════════════════════════════════════════════
+// Avatar Overview — the dashboard from the ArkLife UI specification:
+//   Desktop: 3 columns (~26% / ~44% / ~30%) under a 64px header.
+//     left   Identity · Verification & sync · Avatar readiness
+//     center vertical avatar frame (corner brackets) with the conversation
+//            and the voice / text controls at its bottom
+//     right  Health overview · Vitals · Daily status
+//   Mobile: Header → Avatar → Health overview → Vitals → Identity & readiness
+// ═══════════════════════════════════════════════════════════════════════
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { prepareSpeech, splitForSpeech } from "@/utils/util";
@@ -8,36 +17,38 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Settings2,
   Send,
   Mic,
   MicOff,
   Loader2,
-  MessageSquare,
-  AlertTriangle,
+  UserRound,
   X,
   Volume2,
   VolumeX,
   Square,
   Maximize2,
+  Settings2,
 } from "lucide-react";
 import { useSelector } from "react-redux";
-import { selectIsEmailVerified } from "@/app/Redux/features/userSlice";
+import { RootState } from "@/app/Redux/store";
 import {
-  BiometricPanel,
   CornerFrame,
+  DailyStatusPanel,
   HealthOverviewPanel,
   IdentityPanel,
-  LifestylePanel,
+  ReadinessPanel,
   TwinNav,
-  VerifiedPanel,
+  VerificationPanel,
   VitalsPanel,
 } from "@/components/twin/TwinPanels";
 import { toast } from "react-hot-toast";
 import MedicalNotice from "@/components/legal/MedicalNotice";
 import { getAvatarById, testAvatarSpeech, Avatar } from "@/api/avatars";
+import { getVault, VaultData } from "@/api/memory";
 import { getAssetUrl } from "../page";
 import { getChatHistory, sendMessageToAvatar, ChatMessage } from "@/api/chat";
+import { useHealthData } from "@/lib/health/useHealthData";
+import { getAvatarReadiness } from "@/lib/avatarReadiness";
 
 type EngineState = "idle" | "speaking" | "listening";
 
@@ -48,6 +59,7 @@ const AvatarChatPage = () => {
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [vault, setVault] = useState<VaultData | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState("");
@@ -57,20 +69,14 @@ const AvatarChatPage = () => {
   const [audioFailed, setAudioFailed] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
-  const [rightOpen, setRightOpen] = useState(false); // conversation drawer
   const [readerOpen, setReaderOpen] = useState(false); // full-answer reader
-  // Escape closes the reader / conversation drawer.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setReaderOpen(false);
-        setRightOpen(false);
-      }
-    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setReaderOpen(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const emailVerified = useSelector(selectIsEmailVerified);
+
+  const user = useSelector((s: RootState) => s.user.user);
 
   const [isListening, setIsListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
@@ -86,11 +92,13 @@ const AvatarChatPage = () => {
   const recognitionRef = useRef<any>(null);
   const interimTextRef = useRef("");
 
-  const historyEndRef = useRef<HTMLDivElement | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+
+  // Health data: only through the adapter layer (lib/health).
+  const health = useHealthData(avatar?._id);
 
   useEffect(() => {
     const load = async () => {
@@ -98,17 +106,11 @@ const AvatarChatPage = () => {
         const data = await getAvatarById(id as string);
         setAvatar(data);
         try {
-          const history = await getChatHistory(id as string);
-          setMessages(history);
-          const lastAvatarMsg = [...history]
-            .reverse()
-            .find((m) => m.role === "avatar");
-          if (lastAvatarMsg) {
-          }
+          setMessages(await getChatHistory(id as string));
         } catch {}
       } catch (err) {
         setLoadError(true);
-        toast.error("Could not load this twin. Returning to directory.");
+        toast.error("Could not load this avatar. Returning to the list.");
         router.push("/avatars");
       } finally {
         setLoading(false);
@@ -117,45 +119,46 @@ const AvatarChatPage = () => {
     load();
   }, [id, router]);
 
-  /* ── Auto-scroll chat history ────────────────────────────────────── */
+  // Clinical documents status for the "Verification & sync" card.
   useEffect(() => {
-    historyEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, rightOpen]);
+    getVault()
+      .then(setVault)
+      .catch(() => setVault(null));
+  }, []);
 
-  // Inline thread: scroll only the thread container (scrollIntoView would
-  // also jump the whole page on mobile).
+  const documents = useMemo(() => {
+    if (!vault) return null;
+    const clinical = (vault.files || []).filter((f: any) => f.category === "clinical");
+    return {
+      indexed: clinical.filter((f: any) => f.status === "indexed").length,
+      failed: clinical.filter((f: any) => f.status === "failed").length,
+      processing: clinical.filter(
+        (f: any) => f.status !== "indexed" && f.status !== "failed",
+      ).length,
+    };
+  }, [vault]);
+
+  // Thread: scroll only its own container (scrollIntoView would also jump
+  // the whole page on mobile).
   useEffect(() => {
     const el = threadRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages, isSending, loading]);
 
-  /* ── Master video playback — driven purely by engineState, which is
-   * itself only ever set to "speaking" by the audio element's real
-   * `onplaying` event (see playCaptionWithAudio below), never by the
-   * TTS API call starting. The <video> element is ALWAYS mounted (see
-   * JSX) so the browser has already buffered it well before it's needed
-   * — this effect only play()/pause()s an element that's already loaded,
-   * which is instant, instead of mounting a fresh <video> each time
-   * (which was the cause of both the lag and the blank-screen flash).
-   * ────────────────────────────────────────────────────────────────── */
+  /* ── Master video playback — driven by engineState, which only becomes
+   * "speaking" on the audio element's real `onplaying` event. The <video>
+   * stays mounted and pre-buffered; only opacity and play/pause change. */
   useEffect(() => {
     const video = videoElRef.current;
     if (!video || !avatar?.masterVideoUrl || videoBroken) return;
-
     if (engineState === "speaking") {
       video.currentTime = 0;
-      video.play().catch(() => {
-        // Autoplay could theoretically be blocked here too, but by this
-        // point the *audio* is already playing (user-gesture chain from
-        // Send/mic), so this is extremely unlikely. If it happens, the
-        // hero image underneath is still visible — no broken UI.
-      });
+      video.play().catch(() => {});
     } else {
       video.pause();
     }
-  }, [engineState, avatar?.masterVideoUrl]);
+  }, [engineState, avatar?.masterVideoUrl, videoBroken]);
 
-  /* ── Cleanup on unmount ───────────────────────────────────────────── */
   useEffect(() => {
     return () => {
       if (audioRef.current) {
@@ -166,17 +169,10 @@ const AvatarChatPage = () => {
   }, []);
 
   /* ── Voice playback: chunked & pipelined ───────────────────────────
-   * Long answers used to be synthesised in ONE ElevenLabs request, so
-   * nothing played until the whole audio existed (seconds of silence) and
-   * the text was revealed word-by-word in sync with it.
-   *
-   * Now: the full answer is shown immediately in the reply panel, and the
-   * speech text is split into sentence chunks. The first chunk is short so
-   * the voice starts fast; each next chunk is fetched while the current one
-   * plays. `speechGenRef` cancels an older reply when a new one starts.
-   * engineState becomes "speaking" only on real playback (audio.onplaying)
-   * so the master video stays in sync with audible speech.
-   */
+   * The full answer is shown immediately; the speech text is split into
+   * sentence chunks, the first short so the voice starts fast, each next
+   * chunk fetched while the current one plays. `speechGenRef` cancels an
+   * older reply when a new one starts. */
   const speechGenRef = useRef(0);
 
   const stopSpeech = useCallback(() => {
@@ -204,7 +200,6 @@ const AvatarChatPage = () => {
         audio.onended = () => done(true);
         audio.onerror = () => done(false);
         audio.onpause = () => {
-          // stopSpeech() pauses the element: end this chunk immediately.
           if (gen !== speechGenRef.current) done(false);
         };
         audio.play().catch(() => done(false));
@@ -241,9 +236,9 @@ const AvatarChatPage = () => {
           }
           return;
         }
-        if (gen !== speechGenRef.current) return; // a newer reply took over
+        if (gen !== speechGenRef.current) return;
         if (i + 1 < chunks.length) {
-          next = fetchChunk(i + 1); // prefetch while this chunk plays
+          next = fetchChunk(i + 1);
           next.catch(() => {});
         }
         const ok = await playBlob(blob, gen);
@@ -258,7 +253,6 @@ const AvatarChatPage = () => {
     [playBlob],
   );
 
-  // Stop any voice when leaving the page.
   useEffect(() => () => stopSpeech(), [stopSpeech]);
 
   /* ── Core send — shared by text input and voice transcript ──────── */
@@ -283,26 +277,21 @@ const AvatarChatPage = () => {
       const voiceId: string | undefined =
         res?.data?.voiceId ?? res?.voiceId ?? avatar?.voiceId;
 
-      const avatarMsg: ChatMessage = {
-        _id: `local_reply_${Date.now()}`,
-        role: "avatar",
-        text: replyText,
-        createdAt: new Date().toISOString(),
-        sources: res?.data?.sources ?? [],
-      };
-      setMessages((prev) => [...prev, avatarMsg]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          _id: `local_reply_${Date.now()}`,
+          role: "avatar",
+          text: replyText,
+          createdAt: new Date().toISOString(),
+          sources: res?.data?.sources ?? [],
+        },
+      ]);
 
-      if (replyText) {
-        // engineState stays "listening" (set above) through the entire
-        // TTS fetch inside playCaptionWithAudio — it only becomes
-        // "speaking" once audio.onplaying actually fires.
-        speakReply(replyText, voiceId);
-      } else {
-        setEngineState("idle");
-      }
-    } catch (err) {
-      setEngineState("idle");
-      // handleApiError inside sendMessageToAvatar already toasts
+      if (replyText) speakReply(replyText, voiceId);
+      else setEngineState("idle");
+    } catch {
+      setEngineState("idle"); // sendMessageToAvatar already shows the error
     } finally {
       setIsSending(false);
     }
@@ -317,20 +306,14 @@ const AvatarChatPage = () => {
     }
   };
 
-  /* ── Voice input — Web Speech API transcription ──────────────────
-   * No audio-upload endpoint exists on the backend (chat.controller.ts
-   * only exposes text `interact` + `getHistory`), so voice messages are
-   * transcribed client-side and sent through the same text pipeline.
-   */
+  /* ── Voice input — Web Speech API, sent through the text pipeline ── */
   useEffect(() => {
     const SpeechRecognition =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setSpeechSupported(false);
       return;
     }
-
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
@@ -347,22 +330,13 @@ const AvatarChatPage = () => {
       interimTextRef.current = final || interim;
       setInputText(final || interim);
     };
-
     recognition.onerror = (event: any) => {
-      if (event.error === "not-allowed")
-        toast.error("Microphone access denied");
+      if (event.error === "not-allowed") toast.error("Microphone access denied");
       setIsListening(false);
     };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
+    recognition.onend = () => setIsListening(false);
     recognitionRef.current = recognition;
-
-    return () => {
-      recognition.stop();
-    };
+    return () => recognition.stop();
   }, [speechLang]);
 
   const toggleListening = () => {
@@ -398,104 +372,89 @@ const AvatarChatPage = () => {
       </div>
     );
   }
-
   if (!avatar || loadError) return null;
 
-  if (avatar.status !== "ready") {
-    return (
-      <div className="h-[100dvh] bg-background flex items-center justify-center p-6">
-        <div className="text-center max-w-sm">
-          <AlertTriangle className="text-warning mx-auto mb-4" size={36} />
-          <h1 className="hud-title text-xl text-foreground normal-case mb-2">
-            {avatar.name} isn't ready yet
-          </h1>
-          <p className="text-sm text-foreground-muted mb-6">
-            This twin needs at least one photo and one voice sample connected
-            before you can chat.
-          </p>
-          <Link
-            href={`/avatars/${avatar._id}`}
-            className="inline-flex items-center gap-2 bg-primary text-background px-6 py-3 rounded-xl font-bold text-sm hover:brightness-110 transition-all"
-          >
-            <Settings2 size={16} /> Finish Setup
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  const { chatReady } = getAvatarReadiness(avatar);
 
-  const stateLabel =
-    engineState === "speaking"
-      ? "Speaking"
-      : engineState === "listening"
-        ? "Thinking"
-        : "Idle";
-  const stateColor =
-    engineState === "speaking"
-      ? "text-primary"
-      : engineState === "listening"
-        ? "text-warning"
-        : "text-foreground-subtle";
+  const status: { label: string; tone: "ok" | "busy" | "live" | "off" } = !chatReady
+    ? { label: "Not configured", tone: "off" }
+    : isListening
+      ? { label: "Listening", tone: "live" }
+      : isSending || engineState === "listening"
+        ? { label: "Thinking", tone: "busy" }
+        : engineState === "speaking"
+          ? { label: "Speaking", tone: "live" }
+          : { label: "Ready", tone: "ok" };
+  const statusDot =
+    status.tone === "ok"
+      ? "bg-primary"
+      : status.tone === "live"
+        ? "bg-primary animate-pulse"
+        : status.tone === "busy"
+          ? "bg-warning animate-pulse"
+          : "bg-foreground-subtle";
 
-  // Whether the (always-mounted, pre-buffered) video should be VISIBLE
-  // right now. The element itself never mounts/unmounts — only opacity
-  // and play/pause toggle, which is what removes both the lag and the
-  // blank-frame flash.
   const showMasterVideo =
     engineState === "speaking" && !!avatar.masterVideoUrl && !videoBroken;
-
   const lastReply = [...messages].reverse().find((m) => m.role === "avatar");
+  const portrait = avatar.heroImageUrl ? getAssetUrl(avatar.heroImageUrl) : null;
 
   return (
-    <div className="twin-page min-h-[calc(100dvh-4rem)] w-full min-w-0 overflow-x-hidden text-foreground scrollbar-theme">
-      <TwinNav
-        avatar={avatar}
-        active="overview"
-        onOpenChat={() => setRightOpen(true)}
-        messageCount={messages.length}
-      />
+    <div className="twin-page w-full min-w-0 overflow-x-hidden bg-background text-foreground scrollbar-theme">
+      <TwinNav avatar={avatar} active="overview" />
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-3 sm:p-4 lg:p-5 lg:grid-cols-[minmax(250px,290px)_minmax(0,1fr)_minmax(270px,320px)] lg:h-[calc(100dvh-4rem-3.5rem)]">
-        {/* ── LEFT — identity · verified · biometric ─────────────────── */}
-        <aside className="order-2 lg:order-none flex flex-col gap-4 lg:overflow-y-auto lg:pr-1 min-h-0">
+      <div
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[minmax(0,26fr)_minmax(0,44fr)_minmax(0,30fr)] gap-4 lg:gap-5 p-4 lg:p-5 lg:h-[calc(100dvh-4rem)]"
+      >
+        {/* ── LEFT — identity & readiness ─────────────────────────────── */}
+        <aside
+          aria-label="Identity and readiness"
+          className="order-3 lg:order-1 flex flex-col gap-4 lg:gap-5 min-h-0 lg:overflow-y-auto lg:pr-1"
+        >
           <IdentityPanel avatar={avatar} onUpdated={(a) => setAvatar(a)} />
-          <VerifiedPanel emailVerified={!!emailVerified} />
-          <BiometricPanel
-            avatar={avatar}
-            imageUrl={
-              avatar.heroImageUrl ? getAssetUrl(avatar.heroImageUrl) : undefined
-            }
-            speaking={engineState === "speaking"}
+          <VerificationPanel
+            emailVerified={!!user?.isEmailVerified}
+            consentAcceptedAt={user?.termsConsent?.acceptedAt ?? null}
+            documents={documents}
+            wearableConnected={health.snapshot?.source === "h600_wearable"}
           />
+          <ReadinessPanel avatar={avatar} />
         </aside>
 
-        {/* ── CENTER — portrait · reply · input ──────────────────────── */}
-        <section className="order-1 lg:order-none flex flex-col gap-3 min-h-0 min-w-0">
-          <div className="relative w-full max-w-md mx-auto aspect-[4/5] max-h-[70vh] lg:max-w-none lg:mx-0 lg:aspect-auto lg:max-h-none lg:h-auto lg:flex-1 lg:min-h-[240px] rounded-lg overflow-hidden border border-border/50 bg-[radial-gradient(ellipse_at_center,rgba(24,185,205,0.06),transparent_70%)]">
-            <CornerFrame active={engineState !== "idle"} />
-
-            {avatar.heroImageUrl ? (
+        {/* ── CENTER — avatar frame + conversation & controls ─────────── */}
+        <section
+          aria-label={`${avatar.name} avatar`}
+          className="order-1 md:col-span-2 lg:col-span-1 lg:order-2 relative min-h-0 flex flex-col gap-3 lg:block"
+        >
+          {/* Frame: vertical; fills the column on desktop. */}
+          <div className="relative w-full max-w-[440px] mx-auto aspect-[4/5] lg:max-w-none lg:aspect-auto lg:absolute lg:inset-0 rounded-[10px] overflow-hidden border border-border bg-surface">
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "radial-gradient(ellipse 70% 55% at 50% 35%, rgb(var(--accent-rgb) / 0.08), transparent 70%)",
+              }}
+              aria-hidden
+            />
+            {portrait ? (
               <motion.img
-                src={getAssetUrl(avatar.heroImageUrl)}
-                alt={avatar.name}
-                className="absolute inset-0 w-full h-full object-cover object-[50%_30%]"
+                src={portrait}
+                alt={`Portrait of ${avatar.name}`}
+                className="absolute inset-0 w-full h-full object-cover object-[50%_22%]"
                 animate={{ opacity: showMasterVideo ? 0 : 1 }}
                 transition={{ duration: 0.15 }}
               />
             ) : (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-foreground-subtle">
-                <MessageSquare size={40} strokeWidth={1} />
-                <span className="hud-label">No photo yet</span>
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-foreground-subtle">
+                <UserRound size={56} strokeWidth={1} />
+                <span className="text-sm">No portrait yet</span>
               </div>
             )}
-
-            {/* Master video: always mounted and pre-buffered; only opacity
-                and play/pause change (avoids lag and blank frames). */}
             {avatar.masterVideoUrl && (
               <motion.video
                 ref={videoElRef}
                 src={avatar.masterVideoUrl}
-                className="absolute inset-0 w-full h-full object-cover object-[50%_30%]"
+                className="absolute inset-0 w-full h-full object-cover object-[50%_22%]"
                 animate={{ opacity: showMasterVideo ? 1 : 0 }}
                 transition={{ duration: 0.15 }}
                 loop
@@ -505,172 +464,190 @@ const AvatarChatPage = () => {
                 onError={() => setVideoBroken(true)}
               />
             )}
+            <CornerFrame active={status.tone === "live"} />
+            <div className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-background/90 via-background/40 to-transparent pointer-events-none z-10" />
 
-            {/* bottom fade */}
-            <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-background/90 to-transparent pointer-events-none z-10" />
-
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-background/70 backdrop-blur-md border border-border px-2.5 py-1 rounded-full z-30">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  engineState === "speaking"
-                    ? "bg-primary animate-pulse"
-                    : engineState === "listening"
-                      ? "bg-warning animate-pulse"
-                      : "bg-foreground-subtle"
-                }`}
-              />
-              <span className="hud-label !text-[9.5px]">{stateLabel}</span>
+            {/* Status pill */}
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-background/75 backdrop-blur-md border border-border px-3 py-1 rounded-full">
+              <span className={`w-2 h-2 rounded-full ${statusDot}`} />
+              <span className="text-meta font-semibold uppercase tracking-[0.12em] text-foreground">
+                {status.label}
+              </span>
             </div>
+
+            {!chatReady && (
+              <div className="absolute inset-x-4 bottom-4 lg:bottom-auto lg:top-1/2 lg:-translate-y-1/2 z-30 mx-auto max-w-sm text-center rounded-[10px] border border-border bg-background/85 backdrop-blur-md p-4">
+                <p className="text-sm text-foreground font-medium">
+                  {avatar.name} is not configured yet
+                </p>
+                <p className="text-meta text-foreground-muted mt-1">
+                  Add a portrait and a voice sample, then sync the voice to start
+                  the conversation.
+                </p>
+                <Link
+                  href={`/avatars/${avatar._id}`}
+                  className="mt-3 inline-flex items-center gap-2 bg-primary text-background px-4 py-2 rounded-md text-sm font-semibold hover:brightness-110"
+                >
+                  <Settings2 size={15} /> Finish setup
+                </Link>
+              </div>
+            )}
           </div>
 
-          {/* Conversation panel: the whole thread (questions + answers),
-              scrollable and auto-scrolled to the newest message, with an
-              expand button for the last answer and a stop button for the
-              voice. */}
-          <div className="rounded-lg border border-border/70 bg-surface-elevated/60 px-4 py-3 shrink-0 lg:shrink lg:min-h-[7rem] lg:max-h-[46%] flex flex-col min-h-0">
-            <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
-              <span className="hud-label !text-[9.5px] flex items-center gap-1.5 text-primary/80 shrink-0">
-                {audioFailed ? <VolumeX size={11} /> : <Volume2 size={11} />}
-                {audioFailed
-                  ? "Conversation (audio unavailable)"
-                  : engineState === "speaking"
-                    ? "Speaking"
-                    : engineState === "listening"
-                      ? "Thinking…"
-                      : "Conversation"}
-              </span>
-              <div className="flex items-center gap-1.5 min-w-0">
-                {lastReply?.sources && lastReply.sources.length > 0 && (
-                  <span className="hidden sm:inline text-[10px] text-foreground-subtle truncate">
-                    📄 {lastReply.sources.map((s) => s.fileName).join(" · ")}
+          {/* Conversation + controls: below the frame on mobile, docked at the
+              bottom of the frame on desktop. */}
+          <div className="relative z-30 lg:absolute lg:left-4 lg:right-4 lg:bottom-4 rounded-[10px] border border-border bg-surface lg:bg-background/80 lg:backdrop-blur-md flex flex-col min-h-0 lg:max-h-[calc(100%-5rem)]">
+            <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2 shrink-0">
+              <span className="hud-label flex items-center gap-1.5">
+                {audioFailed ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                Conversation
+                {messages.length > 0 && (
+                  <span className="text-foreground-subtle normal-case tracking-normal font-normal">
+                    · {messages.length}
                   </span>
                 )}
+              </span>
+              <div className="flex items-center gap-1.5">
                 {engineState === "speaking" && (
                   <button
                     onClick={stopSpeech}
-                    className="shrink-0 flex items-center gap-1 text-[10px] uppercase tracking-wider px-2 py-1 rounded border border-border hover:border-error/60 hover:text-error"
-                    title="Stop voice"
+                    className="flex items-center gap-1 text-meta uppercase tracking-wider px-2 py-1 rounded border border-border hover:border-error/60 hover:text-error"
+                    aria-label="Stop voice"
                   >
-                    <Square size={10} /> Stop
+                    <Square size={11} /> Stop
                   </button>
                 )}
                 {lastReply && (
                   <button
                     onClick={() => setReaderOpen(true)}
-                    className="shrink-0 p-1 rounded border border-border text-foreground-muted hover:text-primary hover:border-primary/50"
-                    title="Read full answer"
-                    aria-label="Read full answer"
+                    className="p-1.5 rounded border border-border text-foreground-muted hover:text-primary hover:border-primary/50"
+                    title="Read the full last answer"
+                    aria-label="Read the full last answer"
                   >
-                    <Maximize2 size={12} />
+                    <Maximize2 size={13} />
                   </button>
                 )}
               </div>
             </div>
+
             {audioError && (
-              <p className="shrink-0 mb-1.5 text-[11px] text-warning/90 flex items-start gap-1.5">
-                <VolumeX size={12} className="mt-0.5 shrink-0" /> {audioError}
+              <p className="px-4 pb-2 text-meta text-warning flex items-start gap-1.5 shrink-0">
+                <VolumeX size={13} className="mt-px shrink-0" /> {audioError}
               </p>
             )}
+
             <div
               ref={threadRef}
-              className="flex-1 min-h-0 max-h-[50vh] lg:max-h-none overflow-y-auto overscroll-contain pr-1 space-y-2.5"
+              className="px-4 min-h-0 max-h-[45vh] lg:max-h-[min(22vh,240px)] overflow-y-auto overscroll-contain space-y-2.5"
             >
-              {messages.length === 0 ? (
-                <p className="text-sm text-foreground-subtle">
-                  Say hello to start the conversation with {avatar.name}.
+              {messages.length === 0 && !isSending ? (
+                <p className="text-sm text-foreground-muted pb-1">
+                  {chatReady
+                    ? `Say hello to ${avatar.name} — type a message or tap the microphone.`
+                    : "The conversation starts once the avatar is configured."}
                 </p>
               ) : (
-                messages.map((m) => (
-                  <MessageBubble key={m._id} message={m} large />
-                ))
+                messages.map((m) => <MessageBubble key={m._id} message={m} />)
               )}
               {isSending && (
                 <div className="flex justify-start">
-                  <div className="rounded-xl rounded-bl-sm px-3 py-2 bg-surface-elevated border border-border text-foreground-muted text-sm flex items-center gap-2">
-                    <Loader2 size={13} className="animate-spin" /> {avatar.name}{" "}
-                    is thinking…
+                  <div className="rounded-xl rounded-bl-sm px-3.5 py-2 bg-surface-elevated border border-border text-foreground-muted text-sm flex items-center gap-2">
+                    <Loader2 size={14} className="animate-spin" /> {avatar.name} is
+                    thinking…
                   </div>
                 </div>
               )}
             </div>
-          </div>
 
-          {/* Input bar */}
-          <div className="sticky bottom-0 lg:static z-30 rounded-lg border border-border/70 bg-surface/95 backdrop-blur px-2 py-2 shrink-0">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={toggleListening}
-                disabled={isSending}
-                className={`shrink-0 w-10 h-10 rounded-md border flex items-center justify-center transition-colors disabled:opacity-40 ${
-                  isListening
-                    ? "bg-error/15 border-error/50 text-error"
-                    : "border-border text-foreground-muted hover:text-primary hover:border-primary/40"
-                }`}
-                title={
-                  speechSupported
-                    ? "Voice message"
-                    : "Voice input not supported in this browser"
-                }
-              >
-                {isListening ? <MicOff size={17} /> : <Mic size={17} />}
-              </button>
-              <button
-                onClick={() => {
-                  const next = speechLang === "it-IT" ? "en-US" : "it-IT";
-                  setSpeechLang(next);
-                  try {
-                    localStorage.setItem("arklife_voice_lang", next);
-                  } catch {}
-                }}
-                disabled={isListening}
-                className="shrink-0 h-10 px-2 rounded-md border border-border text-[11px] font-semibold text-foreground-muted hover:text-primary hover:border-primary/40 disabled:opacity-40"
-                title="Voice input language"
-              >
-                {speechLang === "it-IT" ? "IT" : "EN"}
-              </button>
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={isSending}
-                placeholder={
-                  isListening ? "Listening..." : `Message ${avatar.name}...`
-                }
-                className="flex-1 min-w-0 bg-background border border-border rounded-md px-3.5 py-2.5 text-sm outline-none focus:border-primary/60 transition-colors disabled:opacity-60"
-              />
-              <button
-                onClick={handleSend}
-                disabled={isSending || !inputText.trim()}
-                className="shrink-0 w-10 h-10 rounded-md bg-primary text-background flex items-center justify-center disabled:opacity-30 hover:brightness-110 transition-all"
-              >
-                {isSending ? (
-                  <Loader2 size={17} className="animate-spin" />
+            {/* Controls: primary voice button · language · text · send */}
+            <div className="px-3 pt-3 pb-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={toggleListening}
+                  disabled={isSending || !chatReady}
+                  className={`shrink-0 w-11 h-11 rounded-full flex items-center justify-center transition-all disabled:opacity-40 ${
+                    isListening
+                      ? "bg-error text-background shadow-[0_0_0_4px_rgb(240_97_109/0.25)]"
+                      : "bg-primary text-background hover:brightness-110 shadow-[0_0_0_4px_rgb(var(--accent-rgb)/0.15)]"
+                  }`}
+                  aria-label={isListening ? "Stop recording and send" : "Speak to the avatar"}
+                  title={
+                    speechSupported
+                      ? isListening
+                        ? "Tap to send"
+                        : "Speak"
+                      : "Voice input is not supported in this browser"
+                  }
+                >
+                  {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                </button>
+                <button
+                  onClick={() => {
+                    const next = speechLang === "it-IT" ? "en-US" : "it-IT";
+                    setSpeechLang(next);
+                    try {
+                      localStorage.setItem("arklife_voice_lang", next);
+                    } catch {}
+                  }}
+                  disabled={isListening}
+                  className="shrink-0 h-10 px-2.5 rounded-md border border-border text-xs font-semibold text-foreground-muted hover:text-primary hover:border-primary/40 disabled:opacity-40"
+                  title="Voice input language"
+                  aria-label={`Voice input language: ${speechLang === "it-IT" ? "Italian" : "English"}`}
+                >
+                  {speechLang === "it-IT" ? "IT" : "EN"}
+                </button>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={isSending || !chatReady}
+                  placeholder={
+                    !chatReady
+                      ? "Finish the avatar setup to chat"
+                      : isListening
+                        ? "Listening…"
+                        : `Message ${avatar.name}…`
+                  }
+                  aria-label={`Message ${avatar.name}`}
+                  className="flex-1 min-w-0 h-10 bg-background border border-border rounded-md px-3.5 text-sm outline-none focus:border-primary/60 transition-colors disabled:opacity-60"
+                />
+                <button
+                  onClick={handleSend}
+                  disabled={isSending || !inputText.trim() || !chatReady}
+                  className="shrink-0 w-10 h-10 rounded-md border border-primary/50 text-primary flex items-center justify-center disabled:opacity-30 hover:bg-primary hover:text-background transition-colors"
+                  aria-label="Send message"
+                >
+                  {isSending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                </button>
+              </div>
+              <div className="flex items-start justify-between gap-3 mt-2 px-1">
+                {isListening ? (
+                  <p className="text-meta text-error flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-error animate-pulse" />
+                    Recording — tap the microphone to send
+                  </p>
                 ) : (
-                  <Send size={16} />
+                  <MedicalNotice />
                 )}
-              </button>
+              </div>
             </div>
-            {isListening && (
-              <p className="hud-label text-error mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-error animate-pulse" />{" "}
-                Recording — tap mic to send
-              </p>
-            )}
-            <MedicalNotice className="mt-1.5 px-1" />
           </div>
         </section>
 
-        {/* ── RIGHT — health overview · vitals · lifestyle ───────────── */}
-        <aside className="order-3 lg:order-none flex flex-col gap-4 lg:overflow-y-auto lg:pl-1 min-h-0">
-          <HealthOverviewPanel />
-          <VitalsPanel />
-          <LifestylePanel />
+        {/* ── RIGHT — health & telemetry ─────────────────────────────── */}
+        <aside
+          aria-label="Health and telemetry"
+          className="order-2 lg:order-3 flex flex-col gap-4 lg:gap-5 min-h-0 lg:overflow-y-auto lg:pl-1"
+        >
+          <HealthOverviewPanel snapshot={health.snapshot} />
+          <VitalsPanel snapshot={health.snapshot} heartRateSeries={health.heartRateSeries} />
+          <DailyStatusPanel snapshot={health.snapshot} />
         </aside>
       </div>
 
-      {/* ── Full-answer reader ──────────────────────────────────────────── */}
+      {/* ── Full-answer reader ──────────────────────────────────────── */}
       <AnimatePresence>
         {readerOpen && lastReply && (
           <motion.div
@@ -679,6 +656,9 @@ const AvatarChatPage = () => {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[60] bg-overlay backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
             onClick={() => setReaderOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${avatar.name} — full answer`}
           >
             <div
               className="ui-panel-elevated w-full max-w-3xl max-h-[88vh] rounded-lg flex flex-col"
@@ -688,7 +668,7 @@ const AvatarChatPage = () => {
                 <span className="hud-title text-sm">{avatar.name} — answer</span>
                 <button
                   onClick={() => setReaderOpen(false)}
-                  className="text-foreground-subtle hover:text-foreground"
+                  className="text-foreground-muted hover:text-foreground"
                   aria-label="Close"
                 >
                   <X size={18} />
@@ -696,9 +676,7 @@ const AvatarChatPage = () => {
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 text-[15px] leading-relaxed">
                 <div className="chat-md text-foreground">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {lastReply.text}
-                  </ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{lastReply.text}</ReactMarkdown>
                 </div>
                 {lastReply.sources && lastReply.sources.length > 0 && (
                   <p className="mt-4 pt-3 border-t border-border text-xs text-foreground-muted">
@@ -711,58 +689,7 @@ const AvatarChatPage = () => {
         )}
       </AnimatePresence>
 
-      {/* ── Conversation drawer ─────────────────────────────────────────── */}
-      <AnimatePresence>
-        {rightOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[60] bg-overlay backdrop-blur-sm"
-            onClick={() => setRightOpen(false)}
-          >
-            <motion.aside
-              initial={{ x: "100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "100%" }}
-              transition={{ type: "tween", duration: 0.22 }}
-              className="h-full w-[92%] max-w-md bg-surface border-l border-border flex flex-col ml-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
-                <span className="hud-title text-sm">Conversation</span>
-                <button
-                  onClick={() => setRightOpen(false)}
-                  className="text-foreground-subtle hover:text-foreground"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-              <RightPanelContent
-                messages={messages}
-                historyEndRef={historyEndRef}
-              />
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       <style jsx global>{`
-        .twin-page {
-          background:
-            radial-gradient(
-              ellipse 60% 50% at 50% 30%,
-              rgba(24, 185, 205, 0.05),
-              transparent 70%
-            ),
-            var(--background);
-        }
-        .no-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-        .no-scrollbar {
-          scrollbar-width: none;
-        }
         .scrollbar-theme *::-webkit-scrollbar {
           width: 6px;
           height: 6px;
@@ -771,7 +698,7 @@ const AvatarChatPage = () => {
           background: transparent;
         }
         .scrollbar-theme *::-webkit-scrollbar-thumb {
-          background: var(--border-color);
+          background: var(--border-color-strong);
           border-radius: 999px;
         }
         .scrollbar-theme *::-webkit-scrollbar-thumb:hover {
@@ -779,84 +706,21 @@ const AvatarChatPage = () => {
         }
         .scrollbar-theme * {
           scrollbar-width: thin;
-          scrollbar-color: var(--border-color) transparent;
-        }
-        .twin-wave {
-          animation: twinWave 1.1s ease-in-out infinite;
-          transform-origin: center;
-        }
-        @keyframes twinWave {
-          0%,
-          100% {
-            transform: scaleY(0.45);
-          }
-          50% {
-            transform: scaleY(1);
-          }
-        }
-        .twin-scan {
-          animation: twinScan 3.2s ease-in-out infinite;
-        }
-        @keyframes twinScan {
-          0% {
-            top: 8%;
-            opacity: 0;
-          }
-          15% {
-            opacity: 1;
-          }
-          85% {
-            opacity: 1;
-          }
-          100% {
-            top: 92%;
-            opacity: 0;
-          }
+          scrollbar-color: var(--border-color-strong) transparent;
         }
       `}</style>
     </div>
   );
 };
 
-/* ── Right panel — chat history only ─────────────────────────────────── */
-const RightPanelContent = ({
-  messages,
-  historyEndRef,
-}: {
-  messages: ChatMessage[];
-  historyEndRef: any;
-}) => (
-  <>
-    <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2">
-      {messages.length === 0 && (
-        <p className="text-xs text-foreground-subtle text-center mt-8 px-2">
-          No messages yet. Say hello to start.
-        </p>
-      )}
-      {messages.map((m) => (
-        <MessageBubble key={m._id} message={m} />
-      ))}
-      <div ref={historyEndRef} />
-    </div>
-  </>
-);
-
-const MessageBubble = ({
-  message,
-  large = false,
-}: {
-  message: ChatMessage;
-  large?: boolean;
-}) => {
+const MessageBubble = ({ message }: { message: ChatMessage }) => {
   const isUser = message.role === "user";
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[88%] min-w-0 break-words rounded-xl leading-relaxed ${
-          large ? "px-3.5 py-2 text-sm" : "px-3 py-1.5 text-xs"
-        } ${
+        className={`max-w-[88%] min-w-0 break-words rounded-xl px-3.5 py-2 text-sm leading-relaxed ${
           isUser
-            ? "bg-primary text-background rounded-br-sm"
+            ? "bg-primary/15 border border-primary/30 text-foreground rounded-br-sm"
             : "bg-surface-elevated border border-border text-foreground rounded-bl-sm"
         }`}
       >
@@ -864,13 +728,11 @@ const MessageBubble = ({
           <div className="whitespace-pre-wrap">{message.text}</div>
         ) : (
           <div className="chat-md">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {message.text}
-            </ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
           </div>
         )}
         {!isUser && message.sources && message.sources.length > 0 && (
-          <div className="mt-1.5 pt-1.5 border-t border-border/60 text-[10px] text-foreground-muted">
+          <div className="mt-1.5 pt-1.5 border-t border-border text-meta text-foreground-muted">
             📄 {message.sources.map((s) => s.fileName).join(" · ")}
           </div>
         )}

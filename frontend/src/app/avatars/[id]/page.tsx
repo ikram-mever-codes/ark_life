@@ -438,8 +438,8 @@ const AvatarLab = () => {
 
   return (
     <div className="min-h-screen bg-background text-foreground pb-20 selection:bg-primary/30">
-      <TwinNav avatar={avatar} active="biography" />
-      <div className="max-w-7xl mx-auto p-4 md:p-12 space-y-8">
+      <TwinNav avatar={avatar} active="avatar" />
+      <div className="max-w-7xl mx-auto px-4 py-6 md:px-8 lg:px-10 lg:py-10 space-y-8">
         {/* HEADER */}
         <header className="flex flex-col gap-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -448,10 +448,10 @@ const AvatarLab = () => {
                 href="/avatars"
                 className="hud-label flex items-center gap-2 text-foreground-subtle hover:text-foreground mb-2 transition-colors"
               >
-                <ChevronLeft size={16} /> Back to Dashboard
+                <ChevronLeft size={16} /> All avatars
               </Link>
               <h1 className="hud-title text-3xl md:text-4xl text-foreground normal-case tracking-tight">
-                Biography of <span className="text-primary">{avatar.name}</span>
+                Avatar setup · <span className="text-primary">{avatar.name}</span>
               </h1>
             </div>
 
@@ -736,7 +736,7 @@ const AvatarLab = () => {
 
               {/* Sidebar Checklist */}
               <div className="lg:col-span-4">
-                <div className="bg-surface-elevated border border-border rounded-[8px] p-8 sticky top-8">
+                <div className="bg-surface-elevated border border-border rounded-[10px] p-6 lg:p-8 lg:sticky lg:top-24">
                   <h3 className="hud-title text-xl text-foreground normal-case mb-6">
                     Setup Progress
                   </h3>
@@ -765,7 +765,7 @@ const AvatarLab = () => {
 
                   {(avatar.photoUrls.length < 1 ||
                     avatar.voiceSampleUrls.length < 1) && (
-                    <div className="mt-6 p-3 bg-info/10 border border-info/25 rounded-[6px] text-[11px] text-info leading-relaxed">
+                    <div className="mt-6 p-3 bg-info/10 border border-info/25 rounded-[6px] text-meta text-info leading-relaxed">
                       <strong className="block mb-1 text-info">
                         Why is chat locked?
                       </strong>
@@ -884,7 +884,7 @@ const AvatarLab = () => {
                   disabled={isSavingNote}
                 />
                 <div className="flex justify-between items-center mt-3">
-                  <span className="text-[10px] text-foreground-subtle">
+                  <span className="text-meta text-foreground-subtle">
                     {noteBody.length} characters
                   </span>
                   <button
