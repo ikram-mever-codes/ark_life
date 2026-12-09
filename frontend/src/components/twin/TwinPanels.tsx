@@ -6,7 +6,8 @@
 // Real data where it exists; health metrics are clearly marked as demo
 // data until a wearable integration exists (future milestone).
 // ═══════════════════════════════════════════════════════════════════════
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   Activity,
@@ -179,7 +180,20 @@ function IdentityEditor({
   onSaved: (a: Avatar) => void;
 }) {
   const [form, setForm] = useState<AvatarIdentity>({ ...(avatar.identity || {}) });
+  const [name, setName] = useState(avatar.name || "");
   const [saving, setSaving] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  // Lock page scroll while the dialog is open (mobile keyboards otherwise
+  // scroll the page behind it).
+  useEffect(() => {
+    setMounted(true);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
   const set = (k: keyof AvatarIdentity) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -198,6 +212,7 @@ function IdentityEditor({
     setSaving(true);
     try {
       const updated = await updateAvatar(avatar._id, {
+        ...(name.trim() ? { name: name.trim() } : {}),
         identity: {
           ...form,
           age:
@@ -214,21 +229,40 @@ function IdentityEditor({
     }
   };
 
-  return (
+  // Rendered into <body> via a portal: the Identity card uses backdrop-blur,
+  // which makes it the containing block for `position: fixed` children, so
+  // an in-place dialog was squeezed inside the card and covered by the chat.
+  if (!mounted) return null;
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] bg-overlay backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-overlay backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit identity"
     >
       <div
-        className="ui-panel-elevated w-full max-w-md rounded-lg p-5"
+        className="ui-panel-elevated w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-lg p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
           <h3 className="hud-title text-base">Edit identity</h3>
-          <button onClick={onClose} className="p-1 text-foreground-subtle hover:text-foreground">
+          <button onClick={onClose} className="p-1 text-foreground-subtle hover:text-foreground" aria-label="Close">
             <X size={18} />
           </button>
         </div>
+        <label className="block mb-3">
+          <span className="hud-label !text-[9.5px]">Full name</span>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Nome e cognome"
+            maxLength={80}
+            autoFocus
+            className="mt-1 w-full bg-background border border-border rounded-md px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+        </label>
         <div className="grid grid-cols-2 gap-3">
           {fields.map((f) => (
             <label key={f.k} className={f.k === "occupation" || f.k === "languages" || f.k === "location" ? "col-span-2" : ""}>
@@ -256,7 +290,8 @@ function IdentityEditor({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

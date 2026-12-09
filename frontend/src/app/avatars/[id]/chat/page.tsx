@@ -86,6 +86,7 @@ const AvatarChatPage = () => {
   const interimTextRef = useRef("");
 
   const historyEndRef = useRef<HTMLDivElement | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
@@ -119,6 +120,13 @@ const AvatarChatPage = () => {
   useEffect(() => {
     historyEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, rightOpen]);
+
+  // Inline thread: scroll only the thread container (scrollIntoView would
+  // also jump the whole page on mobile).
+  useEffect(() => {
+    const el = threadRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages, isSending, loading]);
 
   /* ── Master video playback — driven purely by engineState, which is
    * itself only ever set to "speaking" by the audio element's real
@@ -514,20 +522,21 @@ const AvatarChatPage = () => {
             </div>
           </div>
 
-          {/* Reply panel: the FULL answer is shown immediately (Markdown),
-              scrollable, with an expand button for long answers and a stop
-              button for the voice. */}
+          {/* Conversation panel: the whole thread (questions + answers),
+              scrollable and auto-scrolled to the newest message, with an
+              expand button for the last answer and a stop button for the
+              voice. */}
           <div className="rounded-lg border border-border/70 bg-surface-elevated/60 px-4 py-3 shrink-0 lg:shrink lg:min-h-[7rem] lg:max-h-[46%] flex flex-col min-h-0">
             <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
               <span className="hud-label !text-[9.5px] flex items-center gap-1.5 text-primary/80 shrink-0">
                 {audioFailed ? <VolumeX size={11} /> : <Volume2 size={11} />}
                 {audioFailed
-                  ? "Reply (audio unavailable)"
+                  ? "Conversation (audio unavailable)"
                   : engineState === "speaking"
                     ? "Speaking"
                     : engineState === "listening"
                       ? "Thinking…"
-                      : "Last reply"}
+                      : "Conversation"}
               </span>
               <div className="flex items-center gap-1.5 min-w-0">
                 {lastReply?.sources && lastReply.sources.length > 0 && (
@@ -561,17 +570,26 @@ const AvatarChatPage = () => {
                 <VolumeX size={12} className="mt-0.5 shrink-0" /> {audioError}
               </p>
             )}
-            <div className="flex-1 min-h-0 max-h-[45vh] lg:max-h-none overflow-y-auto overscroll-contain text-sm leading-relaxed pr-1">
-              {lastReply ? (
-                <div className="chat-md text-foreground">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {lastReply.text}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <p className="text-foreground-subtle">
+            <div
+              ref={threadRef}
+              className="flex-1 min-h-0 max-h-[50vh] lg:max-h-none overflow-y-auto overscroll-contain pr-1 space-y-2.5"
+            >
+              {messages.length === 0 ? (
+                <p className="text-sm text-foreground-subtle">
                   Say hello to start the conversation with {avatar.name}.
                 </p>
+              ) : (
+                messages.map((m) => (
+                  <MessageBubble key={m._id} message={m} large />
+                ))
+              )}
+              {isSending && (
+                <div className="flex justify-start">
+                  <div className="rounded-xl rounded-bl-sm px-3 py-2 bg-surface-elevated border border-border text-foreground-muted text-sm flex items-center gap-2">
+                    <Loader2 size={13} className="animate-spin" /> {avatar.name}{" "}
+                    is thinking…
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -821,12 +839,20 @@ const RightPanelContent = ({
   </>
 );
 
-const MessageBubble = ({ message }: { message: ChatMessage }) => {
+const MessageBubble = ({
+  message,
+  large = false,
+}: {
+  message: ChatMessage;
+  large?: boolean;
+}) => {
   const isUser = message.role === "user";
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[88%] rounded-xl px-3 py-1.5 text-xs leading-relaxed ${
+        className={`max-w-[88%] min-w-0 break-words rounded-xl leading-relaxed ${
+          large ? "px-3.5 py-2 text-sm" : "px-3 py-1.5 text-xs"
+        } ${
           isUser
             ? "bg-primary text-background rounded-br-sm"
             : "bg-surface-elevated border border-border text-foreground rounded-bl-sm"

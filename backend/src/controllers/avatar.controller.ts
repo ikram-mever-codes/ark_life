@@ -42,6 +42,106 @@ const DID_JOB_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const elevenLabsKey = () =>
+  (process.env.ELEVENLABS_API_KEY || "").replace(/[`'"]/g, "").trim();
+
+/**
+ * ElevenLabs errors look like {"detail":{"status":"voice_not_found","message":"…"}}.
+ * Turns one into a stable code + a message a tester can act on. Used by both
+ * voice cloning and text-to-speech so the two report problems the same way.
+ */
+const ELEVENLABS_REASONS: Record<string, string> = {
+  voice_not_found:
+    'This avatar\'s voice no longer exists in ElevenLabs. Re-create it with "Clone AI Voice & Video" on the avatar page.',
+  voice_limit_reached:
+    "The ElevenLabs account has no free voice slots left (custom-voice limit of the plan). Delete unused avatars or voices, or upgrade the ElevenLabs plan.",
+  payment_issue:
+    "ElevenLabs reports a failed or incomplete payment on the subscription. Voice features resume once the invoice is paid.",
+  quota_exceeded: "ElevenLabs credits are exhausted for this month.",
+  detected_unusual_activity:
+    "ElevenLabs blocked this account for unusual activity (free plan restriction). A paid ElevenLabs plan is required.",
+  missing_permissions:
+    "The ElevenLabs API key is missing a required permission (Voices / Text-to-Speech). Enable it for the key in ElevenLabs settings.",
+  invalid_api_key: "The ElevenLabs API key on the server is invalid or expired.",
+  rate_limited: "ElevenLabs is busy (rate limit). Please try again shortly.",
+  can_not_use_instant_voice_cloning:
+    "The current ElevenLabs plan does not include Instant Voice Cloning. A paid plan is required.",
+};
+
+function explainElevenLabsError(
+  httpStatus: number | undefined,
+  rawBody: unknown,
+  fallback: string,
+) {
+  const body =
+    rawBody == null
+      ? ""
+      : Buffer.isBuffer(rawBody) || rawBody instanceof ArrayBuffer
+        ? Buffer.from(rawBody as any).toString("utf-8")
+        : typeof rawBody === "string"
+          ? rawBody
+          : JSON.stringify(rawBody);
+
+  let providerStatus = "";
+  let providerMessage = "";
+  try {
+    const d = JSON.parse(body)?.detail;
+    providerStatus = String(typeof d === "object" ? d?.status || "" : "");
+    providerMessage = String(typeof d === "object" ? d?.message || "" : d || "");
+  } catch {
+    providerMessage = body.slice(0, 300);
+  }
+  const s = `${providerStatus} ${providerMessage}`.toLowerCase();
+
+  const code =
+    (providerStatus && ELEVENLABS_REASONS[providerStatus] && providerStatus) ||
+    (/voice_limit|maximum (amount|number) of (custom )?voices|voice slots?/.test(s) &&
+      "voice_limit_reached") ||
+    (/payment|invoice|past.?due|subscription.*(inactive|unpaid)/.test(s) && "payment_issue") ||
+    (/instant.?voice.?cloning|can_not_use/.test(s) && "can_not_use_instant_voice_cloning") ||
+    (/voice_not_found|voice.*not.*found|does not exist/.test(s) && "voice_not_found") ||
+    (/quota|credits|character_limit|exceeds your/.test(s) && "quota_exceeded") ||
+    (/unusual activity/.test(s) && "detected_unusual_activity") ||
+    (/permission/.test(s) && "missing_permissions") ||
+    (/invalid_api_key|invalid api key/.test(s) && "invalid_api_key") ||
+    (httpStatus === 401 && "invalid_api_key") ||
+    (httpStatus === 429 && "rate_limited") ||
+    "provider_error";
+
+  return {
+    code,
+    message:
+      ELEVENLABS_REASONS[code] ||
+      `${fallback}${providerMessage ? `: ${providerMessage.slice(0, 200)}` : "."}`,
+    // Exact provider answer, for troubleshooting (contains no secrets).
+    provider: {
+      httpStatus: httpStatus ?? null,
+      status: providerStatus || null,
+      message: providerMessage.slice(0, 300) || null,
+    },
+  };
+}
+
+/** Best-effort removal of a cloned voice, to free its ElevenLabs slot. */
+async function deleteElevenLabsVoice(voiceId: string | null | undefined) {
+  const key = elevenLabsKey();
+  if (!voiceId || !key) return;
+  try {
+    await axios.delete(`https://api.elevenlabs.io/v1/voices/${voiceId}`, {
+      headers: { "xi-api-key": key },
+      timeout: 15_000,
+    });
+  } catch (e: any) {
+    // 404 = already gone; anything else is logged but never blocks the caller.
+    if (e.response?.status !== 404) {
+      console.error(
+        `[ElevenLabs] Could not delete voice ${voiceId}:`,
+        e.response?.data || e.message,
+      );
+    }
+  }
+}
+
 /**
  * Creates the D-ID talk job and saves the job id/timestamp on the avatar.
  * Does not poll — callers decide how long to wait, if at all, given the
@@ -319,6 +419,7 @@ export class AvatarController {
         userId: req.user?._id,
       });
       if (avatar) {
+        await deleteElevenLabsVoice(avatar.voiceId); // free the voice slot
         const dir = path.join(AVATAR_UPLOAD_BASE, avatar._id.toString());
         if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true });
         await Avatar.findByIdAndDelete(avatar._id);
@@ -358,9 +459,14 @@ export class AvatarController {
     }
 
     try {
-      const cleanApiKey = (process.env.ELEVENLABS_API_KEY || "")
-        .replace(/[`'"]/g, "")
-        .trim();
+      const cleanApiKey = elevenLabsKey();
+      if (!cleanApiKey) {
+        return res.status(503).json({
+          success: false,
+          code: "missing_api_key",
+          message: "Voice unavailable: ELEVENLABS_API_KEY is not set on the server.",
+        });
+      }
       const FormData = (await import("form-data")).default;
       const form = new FormData();
       form.append("name", avatar.name);
@@ -393,25 +499,60 @@ export class AvatarController {
         });
       }
 
+      // A form-data stream can only be sent once, so build it per attempt.
+      const buildForm = () => {
+        const f = new FormData();
+        f.append("name", avatar.name);
+        for (const samplePath of avatar.voiceSampleUrls) {
+          const fullPath = path.resolve(samplePath);
+          if (fs.existsSync(fullPath)) f.append("files", fs.createReadStream(fullPath));
+        }
+        return f;
+      };
+      const addVoice = (f: InstanceType<typeof FormData>) =>
+        axios.post("https://api.elevenlabs.io/v1/voices/add", f, {
+          headers: { "xi-api-key": cleanApiKey, ...f.getHeaders() },
+          timeout: 25_000, // stay inside the proxy's request budget
+        });
+
+      // Re-syncing replaces the avatar's voice. The old voice is kept until
+      // the new one exists, so a failed sync never leaves the avatar mute —
+      // except when the plan's voice-slot limit is the problem: then the old
+      // slot is freed and the clone retried once.
+      const previousVoiceId = avatar.voiceId;
       let elResponse;
       try {
-        elResponse = await axios.post(
-          "https://api.elevenlabs.io/v1/voices/add",
-          form,
-          { headers: { "xi-api-key": cleanApiKey, ...form.getHeaders() } },
-        );
+        try {
+          elResponse = await addVoice(form);
+        } catch (firstErr: any) {
+          const first = explainElevenLabsError(
+            firstErr.response?.status,
+            firstErr.response?.data ?? firstErr.message,
+            "Voice cloning failed",
+          );
+          if (first.code !== "voice_limit_reached" || !previousVoiceId) throw firstErr;
+          console.warn("[cloneVoice] Voice slots full; freeing this avatar's old voice and retrying");
+          await deleteElevenLabsVoice(previousVoiceId);
+          avatar.voiceId = null;
+          elResponse = await addVoice(buildForm());
+        }
       } catch (elErr: any) {
-        console.error(
-          "[cloneVoice] ElevenLabs voice creation failed:",
-          elErr.response?.data || elErr.message,
+        const info = explainElevenLabsError(
+          elErr.response?.status,
+          elErr.response?.data ?? elErr.message,
+          "Voice cloning failed",
         );
-        return res.status(502).json({
-          success: false,
-          message:
-            "Voice cloning service rejected the request. Check your voice samples and try again.",
-        });
+        console.error(
+          `[cloneVoice] ElevenLabs voice creation failed (${info.code}):`,
+          info.provider,
+        );
+        if (previousVoiceId && !avatar.voiceId) await avatar.save(); // old voice was freed
+        return res.status(502).json({ success: false, ...info });
       }
 
+      if (previousVoiceId && previousVoiceId !== elResponse.data?.voice_id) {
+        await deleteElevenLabsVoice(previousVoiceId); // free the replaced slot
+      }
       avatar.voiceId = elResponse.data?.voice_id;
 
       if (avatar.heroImageUrl) {
@@ -698,52 +839,15 @@ export class AvatarController {
       }
     }
 
-    // ElevenLabs errors look like {"detail":{"status":"voice_not_found","message":"…"}}.
-    // Use that exact status code; fall back to keyword matching.
-    let providerStatus = "";
-    let providerMessage = "";
-    try {
-      const d = JSON.parse(lastErr.body)?.detail;
-      providerStatus = String(typeof d === "object" ? d?.status || "" : "");
-      providerMessage = String(typeof d === "object" ? d?.message || "" : d || "");
-    } catch {
-      providerMessage = lastErr.body.slice(0, 300);
-    }
-    const s = `${providerStatus} ${providerMessage}`.toLowerCase();
-
-    const REASONS: Record<string, string> = {
-      voice_not_found:
-        'This avatar\'s voice no longer exists in ElevenLabs. Re-create it with "Clone AI Voice & Video" on the avatar page.',
-      quota_exceeded: "ElevenLabs credits are exhausted for this month.",
-      detected_unusual_activity:
-        "ElevenLabs blocked this account for unusual activity (free plan restriction). A paid ElevenLabs plan is required.",
-      missing_permissions:
-        "The ElevenLabs API key is missing the Text-to-Speech permission. Enable it for the key in ElevenLabs settings.",
-      invalid_api_key: "The ElevenLabs API key on the server is invalid or expired.",
-      rate_limited: "ElevenLabs is busy (rate limit). Please try again shortly.",
-    };
-    const code =
-      (providerStatus && REASONS[providerStatus] && providerStatus) ||
-      (/voice_not_found|voice.*not.*found|does not exist/.test(s) && "voice_not_found") ||
-      (/quota|credits|character_limit|exceeds your/.test(s) && "quota_exceeded") ||
-      (/unusual activity/.test(s) && "detected_unusual_activity") ||
-      (/permission/.test(s) && "missing_permissions") ||
-      (/invalid_api_key|invalid api key/.test(s) && "invalid_api_key") ||
-      (lastErr.status === 429 && "rate_limited") ||
-      "tts_failed";
-
+    const info = explainElevenLabsError(
+      lastErr.status,
+      lastErr.body,
+      "Voice generation failed",
+    );
     return res.status(502).json({
       success: false,
-      code,
-      message:
-        REASONS[code] ||
-        `Voice generation failed${providerMessage ? `: ${providerMessage.slice(0, 200)}` : "."}`,
-      // Exact provider answer, for troubleshooting (contains no secrets).
-      provider: {
-        httpStatus: lastErr.status ?? null,
-        status: providerStatus || null,
-        message: providerMessage.slice(0, 300) || null,
-      },
+      ...info,
+      code: info.code === "provider_error" ? "tts_failed" : info.code,
     });
   };
 
