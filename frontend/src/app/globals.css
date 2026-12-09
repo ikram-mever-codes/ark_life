@@ -4,6 +4,9 @@
    page #07090C · card surfaces #0D1116 · subtle low-opacity borders ·
    one restrained teal accent #2EC4B6. */
 :root {
+  /* Dark UI: native scrollbars, form controls and pickers render dark. */
+  color-scheme: dark;
+
   /* Panels */
   --background: #07090c; /* page */
   --surface: #0d1116; /* cards */

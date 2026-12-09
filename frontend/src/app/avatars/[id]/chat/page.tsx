@@ -51,6 +51,8 @@ import { useHealthData } from "@/lib/health/useHealthData";
 import { getAvatarReadiness } from "@/lib/avatarReadiness";
 
 type EngineState = "idle" | "speaking" | "listening";
+/** A message in the thread; `failed` is set when it got no reply. */
+type ThreadMessage = ChatMessage & { failed?: string };
 
 const AvatarChatPage = () => {
   const { id } = useParams();
@@ -61,7 +63,7 @@ const AvatarChatPage = () => {
   const [loadError, setLoadError] = useState(false);
   const [vault, setVault] = useState<VaultData | null>(null);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [engineState, setEngineState] = useState<EngineState>("idle");
@@ -256,11 +258,13 @@ const AvatarChatPage = () => {
   useEffect(() => () => stopSpeech(), [stopSpeech]);
 
   /* ── Core send — shared by text input and voice transcript ──────── */
-  const dispatchMessage = async (text: string) => {
+  const dispatchMessage = async (text: string, retryId?: string) => {
     const trimmed = text.trim();
     if (!trimmed || isSending) return;
+    // Retrying: drop the failed copy, it is sent again below.
+    if (retryId) setMessages((prev) => prev.filter((m) => m._id !== retryId));
 
-    const userMsg: ChatMessage = {
+    const userMsg: ThreadMessage = {
       _id: `local_${Date.now()}`,
       role: "user",
       text: trimmed,
@@ -290,8 +294,14 @@ const AvatarChatPage = () => {
 
       if (replyText) speakReply(replyText, voiceId);
       else setEngineState("idle");
-    } catch {
-      setEngineState("idle"); // sendMessageToAvatar already shows the error
+    } catch (err: any) {
+      // Keep the question visible, marked as not sent, with the reason.
+      const reason: string =
+        err?.response?.data?.message || err?.message || "No reply was received.";
+      setMessages((prev) =>
+        prev.map((m) => (m._id === userMsg._id ? { ...m, failed: reason } : m)),
+      );
+      setEngineState("idle");
     } finally {
       setIsSending(false);
     }
@@ -547,7 +557,15 @@ const AvatarChatPage = () => {
                     : "The conversation starts once the avatar is configured."}
                 </p>
               ) : (
-                messages.map((m) => <MessageBubble key={m._id} message={m} />)
+                messages.map((m) => (
+                  <MessageBubble
+                    key={m._id}
+                    message={m}
+                    onRetry={
+                      m.failed && !isSending ? () => dispatchMessage(m.text, m._id) : undefined
+                    }
+                  />
+                ))
               )}
               {isSending && (
                 <div className="flex justify-start">
@@ -713,10 +731,16 @@ const AvatarChatPage = () => {
   );
 };
 
-const MessageBubble = ({ message }: { message: ChatMessage }) => {
+const MessageBubble = ({
+  message,
+  onRetry,
+}: {
+  message: ThreadMessage;
+  onRetry?: () => void;
+}) => {
   const isUser = message.role === "user";
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <div className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
       <div
         className={`max-w-[88%] min-w-0 break-words rounded-xl px-3.5 py-2 text-sm leading-relaxed ${
           isUser
@@ -737,6 +761,16 @@ const MessageBubble = ({ message }: { message: ChatMessage }) => {
           </div>
         )}
       </div>
+      {message.failed && (
+        <div className="mt-1 max-w-[88%] flex items-start gap-2 text-meta text-error">
+          <span>Not sent · {message.failed}</span>
+          {onRetry && (
+            <button onClick={onRetry} className="underline hover:text-foreground shrink-0">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

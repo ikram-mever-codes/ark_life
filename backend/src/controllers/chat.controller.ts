@@ -219,6 +219,7 @@ export class ChatController {
         .json({ success: false, message: "Message is too long." });
     }
 
+    let userMsg: { _id: unknown } | null = null;
     try {
       const [user, avatar] = await Promise.all([
         User.findById(userId),
@@ -237,7 +238,9 @@ export class ChatController {
         .lean();
       history.reverse();
 
-      await Message.create({ userId, avatarId, role: "user", text: message });
+      // Kept so it can be removed again if no reply is produced: a failed
+      // call must not leave unanswered questions in the history.
+      userMsg = await Message.create({ userId, avatarId, role: "user", text: message });
 
       // 2. Document context
       const vault = await MemoryVault.findOne(
@@ -321,14 +324,27 @@ export class ChatController {
         },
       });
     } catch (err: any) {
-      console.error("Critical Chat Error:", err?.message || err);
-      const status = typeof err?.status === "number" ? err.status : 500;
-      return res.status(status >= 400 && status < 600 ? status : 500).json({
+      console.error("Critical Chat Error:", err?.status, err?.message || err);
+      if (userMsg) await Message.deleteOne({ _id: userMsg._id }).catch(() => {});
+      // The provider's status is about OUR API key, not the user's request:
+      // never pass a provider 401/403 through (the client would read it as
+      // "you are not allowed"). Rate limit stays 429, everything else 502.
+      const upstream = typeof err?.status === "number" ? err.status : 0;
+      const code =
+        upstream === 429
+          ? "ai_rate_limited"
+          : upstream === 401 || upstream === 403
+            ? "ai_auth_failed"
+            : "ai_unavailable";
+      return res.status(upstream === 429 ? 429 : 502).json({
         success: false,
+        code,
         message:
-          status === 429
+          code === "ai_rate_limited"
             ? "The AI service is busy (rate limit). Please try again in a moment."
-            : "The AI service is temporarily unavailable. Please try again.",
+            : code === "ai_auth_failed"
+              ? "The AI service rejected ArkLife's access key. The administrator has to check the Gemini API key."
+              : "The AI service is temporarily unavailable. Please try again.",
       });
     }
   };
