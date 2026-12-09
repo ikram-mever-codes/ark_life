@@ -34,6 +34,7 @@ import {
   VitalsPanel,
 } from "@/components/twin/TwinPanels";
 import { toast } from "react-hot-toast";
+import MedicalNotice from "@/components/legal/MedicalNotice";
 import { getAvatarById, testAvatarSpeech, Avatar } from "@/api/avatars";
 import { getAssetUrl } from "../page";
 import { getChatHistory, sendMessageToAvatar, ChatMessage } from "@/api/chat";
@@ -657,6 +658,7 @@ const AvatarChatPage = () => {
                 Recording — tap mic to send
               </p>
             )}
+            <MedicalNotice className="mt-1.5 px-1" />
           </div>
         </section>
 

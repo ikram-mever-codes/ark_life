@@ -18,6 +18,12 @@ export interface IUser extends Document {
   passwordResetToken?: string;
   passwordResetExpires?: Date;
   lastLogin?: Date;
+  // Explicit consent to the Terms of Service / non-medical nature of the
+  // service (checkbox at registration and login). Proof of consent.
+  termsConsent?: {
+    version: string;
+    acceptedAt: Date;
+  } | null;
   usage: {
     avatarCount: number;
     monthlyMessageCount: number;
@@ -100,6 +106,14 @@ const UserSchema: Schema = new Schema(
     },
     lastLogin: {
       type: Date,
+    },
+    termsConsent: {
+      type: {
+        version: { type: String, required: true },
+        acceptedAt: { type: Date, required: true },
+      },
+      default: null,
+      _id: false,
     },
   },
   {

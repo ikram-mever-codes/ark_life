@@ -11,6 +11,7 @@ import {
 } from "../utils/emailTemplates";
 import crypto from "crypto";
 import connectDB from "../config/database";
+import { TERMS_VERSION, consentRecord, hasAcceptedTerms } from "../config/legal";
 import MemoryChunk from "../models/MemoryChunk";
 import Avatar from "../models/Avatar";
 import { AuthRequest } from "../middleware/auth";
@@ -28,6 +29,14 @@ export class AuthController {
     if (!email || !password || !firstName || !lastName) {
       return res.status(400).json({
         message: "Email, password, first name, and last name are required",
+      });
+    }
+
+    if (!hasAcceptedTerms(req.body)) {
+      return res.status(400).json({
+        consentRequired: true,
+        message:
+          "Please read and accept the Terms of Service and give your explicit consent to continue.",
       });
     }
 
@@ -58,9 +67,10 @@ export class AuthController {
               message: "Account already exists",
             });
           }
+          hasUser.termsConsent = consentRecord();
           let sent = false;
           try {
-            sent = await this.sendOTPEmail(hasUser);
+            sent = await this.sendOTPEmail(hasUser); // saves the user
           } catch (otpErr: any) {
             console.error(
               "Register: sendOTPEmail error (existing user):",
@@ -80,6 +90,7 @@ export class AuthController {
             lastName,
             email,
             password,
+            termsConsent: consentRecord(),
           });
           let sent = false;
           try {
@@ -566,6 +577,21 @@ export class AuthController {
         });
       }
 
+      // Explicit consent: required whenever the user has not accepted the
+      // current version of the Terms (existing accounts, or after a bump).
+      if (hasAcceptedTerms(req.body)) {
+        if (user.termsConsent?.version !== TERMS_VERSION) {
+          user.termsConsent = consentRecord();
+        }
+      } else if (user.termsConsent?.version !== TERMS_VERSION) {
+        return res.status(428).json({
+          success: false,
+          consentRequired: true,
+          message:
+            "Please read and accept the Terms of Service and give your explicit consent to continue.",
+        });
+      }
+
       // User exists but email not verified: send OTP and tell frontend to show verify link
       if (!user.isEmailVerified) {
         let sent = false;
@@ -653,6 +679,33 @@ export class AuthController {
   };
 
   // Get current user profile
+  // Record explicit consent for a logged-in user who has not accepted the
+  // current Terms version (sessions renewed by refresh token skip login).
+  acceptTerms = async (req: Request, res: Response) => {
+    try {
+      if (!hasAcceptedTerms(req.body)) {
+        return res.status(400).json({
+          success: false,
+          consentRequired: true,
+          message: "Explicit consent is required.",
+        });
+      }
+      const userId = (req as any).user._id;
+      const user = await User.findById(userId).select("-password");
+      if (!user) {
+        return res.status(404).json({ success: false, message: "User not found" });
+      }
+      if (user.termsConsent?.version !== TERMS_VERSION) {
+        user.termsConsent = consentRecord();
+        await user.save();
+      }
+      return res.json({ success: true, data: user });
+    } catch (error) {
+      console.error("Accept terms error:", error);
+      return res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  };
+
   getProfile = async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;

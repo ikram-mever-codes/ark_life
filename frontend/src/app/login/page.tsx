@@ -15,6 +15,8 @@ import { setTokens } from "@/components/AuthProvider";
 import { setVerifyOtpStorage } from "@/utils/verifyOtpStorage";
 import axios from "axios";
 import { BASE_URL, errorStyles } from "@/utils/constants";
+import ConsentCheckbox from "@/components/legal/ConsentCheckbox";
+import { LEGAL_ROUTES } from "@/legal/content";
 
 const LoginPage: React.FC = () => {
   const router = useRouter();
@@ -24,8 +26,19 @@ const LoginPage: React.FC = () => {
   const [password, setPassword] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [consentMissing, setConsentMissing] = useState(false);
 
   const handleSubmit = async () => {
+    if (!acceptedTerms) {
+      setConsentMissing(true);
+      toast.error(
+        "Please accept the Terms of Service and give your consent to continue.",
+        errorStyles,
+      );
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
 
@@ -33,13 +46,13 @@ const LoginPage: React.FC = () => {
       const result = await axios.post(`${BASE_URL}/api/v1/auth/login`, {
         email: email.trim(),
         password: password.trim(),
+        acceptedTerms: true,
       });
 
       if (result.data.success) {
         const { access_token, refresh_token, user } = result.data.data;
 
         setTokens(access_token, refresh_token, user?.email);
-        console.log(access_token, refresh_token, user);
         // Format the user object for Redux
         const userToStore = { ...user };
         if (!userToStore.id && userToStore._id)
@@ -52,7 +65,11 @@ const LoginPage: React.FC = () => {
         router.push("/dashboard");
       }
     } catch (err: any) {
-      toast.error(err.response.data.message, errorStyles);
+      if (err?.response?.data?.consentRequired) setConsentMissing(true);
+      toast.error(
+        err?.response?.data?.message || err?.message || "Login failed",
+        errorStyles,
+      );
     } finally {
       setIsLoading(false);
     }
@@ -137,6 +154,15 @@ const LoginPage: React.FC = () => {
               disable={isLoading}
               labelContainer="flex flex-row justify-between items-center"
             />
+            <ConsentCheckbox
+              checked={acceptedTerms}
+              onChange={(v) => {
+                setAcceptedTerms(v);
+                if (v) setConsentMissing(false);
+              }}
+              disabled={isLoading}
+              highlight={consentMissing}
+            />
             <Button
               type="submit"
               disable={isLoading}
@@ -152,15 +178,17 @@ const LoginPage: React.FC = () => {
           </form>
 
           <p className="mt-8 text-center text-[10px] text-gray-600 leading-relaxed px-4">
-            By clicking continue, you agree to our
-            <Link href="/terms" className="underline mx-1">
+            <Link href={LEGAL_ROUTES.terms} className="underline">
               Terms of Service
             </Link>
-            and{" "}
-            <Link href="/privacy" className="underline">
+            {" · "}
+            <Link href={LEGAL_ROUTES.privacy} className="underline">
               Privacy Policy
             </Link>
-            .
+            {" · "}
+            <Link href={LEGAL_ROUTES.ai} className="underline">
+              AI Transparency
+            </Link>
           </p>
         </div>
       </div>

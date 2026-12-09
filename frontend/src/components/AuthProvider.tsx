@@ -8,6 +8,8 @@ import { BASE_URL } from "@/utils/constants";
 import { login, logout } from "@/app/Redux/features/userSlice";
 import { AppDispatch, RootState } from "@/app/Redux/store";
 import Loading from "@/app/loading";
+import ConsentGate from "@/components/legal/ConsentGate";
+import { LEGAL_ROUTES, TERMS_VERSION } from "@/legal/content";
 
 // --- Token Storage Keys ---
 const ACCESS_TOKEN_KEY = "access_token";
@@ -58,8 +60,6 @@ export const fetchUser = async (dispatch: AppDispatch) => {
       `${BASE_URL}/api/v1/auth/refresh-token`,
       { refresh_token: refreshToken },
     );
-
-    console.log("Refresh Response:", refreshResponse.data);
 
     if (refreshResponse.data.success) {
       // FIX: Ensure this path matches your Backend (data.data.access_token)
@@ -112,6 +112,11 @@ const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const onboardingRoutes = ["/setup/company", "/setup/contact"];
 
+  // Legal pages: readable by everyone (also before sign-up, from the consent
+  // box), and never redirected away from when logged in.
+  const publicRoutes = Object.values(LEGAL_ROUTES) as string[];
+  const isPublicRoute = publicRoutes.some((route) => pathname?.startsWith(route));
+
   const isUnprotectedRoute = unprotectedRoutes.some((route) =>
     pathname?.startsWith(route),
   );
@@ -132,7 +137,7 @@ const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, [dispatch]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || isPublicRoute) return;
 
     if (!user) {
       if (!isUnprotectedRoute) {
@@ -148,12 +153,27 @@ const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         router.replace("/dashboard");
       }
     }
-  }, [loading, user, pathname, router, isUnprotectedRoute, isOnboardingRoute]);
+  }, [loading, user, pathname, router, isUnprotectedRoute, isOnboardingRoute, isPublicRoute]);
+
+  if (isPublicRoute) return <>{children}</>;
 
   if (loading) return <Loading />;
 
   // Extra layer of protection: don't render children if we are expecting a user but don't have one
   if (!user && !isUnprotectedRoute) return <Loading />;
+
+  // Explicit consent to the current Terms is required to use the app.
+  if (user && !isUnprotectedRoute && user.termsConsent?.version !== TERMS_VERSION) {
+    return (
+      <ConsentGate
+        user={user}
+        onSignOut={() => {
+          clearTokens();
+          router.replace("/login");
+        }}
+      />
+    );
+  }
 
   return <>{children}</>;
 };

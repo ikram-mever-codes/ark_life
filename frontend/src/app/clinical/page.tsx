@@ -40,6 +40,7 @@ import {
   VaultData,
 } from "@/api/memory";
 import { listAvatars, Avatar } from "@/api/avatars";
+import MedicalNotice from "@/components/legal/MedicalNotice";
 
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.docx,.txt,.md";
 const FSE_PORTAL_URL = "https://www.fascicolosanitario.gov.it/";
@@ -485,6 +486,7 @@ export default function ClinicalRecordsPage() {
             documents are read automatically with OCR and become available to
             your ArkLife AI.
           </p>
+          <MedicalNotice className="mt-3 max-w-xl" />
         </div>
         <div className="flex flex-col sm:flex-row gap-3">
           <button

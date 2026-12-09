@@ -32,6 +32,7 @@ router.post("/reset-password", authLimiter, authController.resetPassword);
 router.post("/onboard", authenticate, authController.onboardUser);
 // Protected routes
 router.get("/profile", authenticate, authController.getProfile);
+router.post("/accept-terms", authenticate, authController.acceptTerms);
 router.put("/profile", authenticate, authController.updateProfile);
 router.put("/stats", authenticate, authController.getSystemOverview);
 

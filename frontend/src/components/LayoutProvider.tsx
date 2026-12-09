@@ -8,6 +8,7 @@ import { Toaster } from "react-hot-toast";
 // Import your custom components
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import { LEGAL_ROUTES } from "@/legal/content";
 
 const LayoutProvider = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
@@ -18,6 +19,8 @@ const LayoutProvider = ({ children }: { children: ReactNode }) => {
     "/reset-password",
     "/verify",
     "/verify-otp",
+    // Legal pages have their own standalone layout.
+    ...Object.values(LEGAL_ROUTES),
   ];
 
   const shouldRenderLayout = !excludedPaths.includes(pathname || "");

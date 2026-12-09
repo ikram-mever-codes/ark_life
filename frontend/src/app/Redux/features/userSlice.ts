@@ -19,6 +19,8 @@ export interface UserState {
   isEmailVerified: boolean;
   isOnboarded: boolean;
   lastLogin?: Date | string;
+  /** Explicit consent to the Terms (version + date). */
+  termsConsent?: { version: string; acceptedAt: Date | string } | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 }

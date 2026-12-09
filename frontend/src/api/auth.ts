@@ -28,6 +28,8 @@ interface RegisterPayload {
   lastName: string;
   email: string;
   password: string;
+  /** Explicit consent checkbox (Terms of Service / non-medical service). */
+  acceptedTerms?: boolean;
 }
 
 interface UpdateProfilePayload {

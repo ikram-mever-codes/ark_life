@@ -10,6 +10,8 @@ import { setVerifyOtpStorage } from "@/utils/verifyOtpStorage";
 import { FaGoogle } from "react-icons/fa";
 import { Button, Input } from "@ui";
 import { useCheck } from "@/utils/util";
+import ConsentCheckbox from "@/components/legal/ConsentCheckbox";
+import { LEGAL_ROUTES } from "@/legal/content";
 
 const SignupPage: React.FC = () => {
   const router = useRouter();
@@ -22,6 +24,8 @@ const SignupPage: React.FC = () => {
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [consentMissing, setConsentMissing] = useState(false);
 
   const handleChange = (key: string, value: string) => {
     setFormData({
@@ -36,11 +40,17 @@ const SignupPage: React.FC = () => {
 
     if (hasErrors) return;
 
+    if (!acceptedTerms) {
+      setConsentMissing(true);
+      toast.error("Please accept the Terms of Service and give your consent to continue.");
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
 
     try {
-      await registerSignup(formData);
+      await registerSignup({ ...formData, acceptedTerms: true });
       setVerifyOtpStorage(formData.email, false);
       router.push("/verify-otp");
     } catch (err: any) {
@@ -186,9 +196,18 @@ const SignupPage: React.FC = () => {
                     inLabel={true}
                     label="PASSWORD"
                     value={formData.password}
-                    onChange={(text: string) => handleChange("password", text)}  
+                    onChange={(text: string) => handleChange("password", text)}
                 />
-                <Button 
+                <ConsentCheckbox
+                  checked={acceptedTerms}
+                  onChange={(v) => {
+                    setAcceptedTerms(v);
+                    if (v) setConsentMissing(false);
+                  }}
+                  disabled={isLoading}
+                  highlight={consentMissing}
+                />
+                <Button
                     type="submit"
                     disable={isLoading}
                     icon={isLoading && <div className="bg-black border-2 border-white/50 border-t-white animate-spin w-[24px] h-[24px] rounded-full bg-transparent" />}
@@ -209,12 +228,17 @@ const SignupPage: React.FC = () => {
               </p>
 
           <p className="mt-12 text-[10px] text-gray-600 text-center leading-relaxed">
-            ArkLife ensures your biological data is encrypted with AES-256. By
-            signing up, you consent to our{" "}
-            <a href="#" className="underline">
-              Biometric Processing Policy
-            </a>
-            .
+            <Link href={LEGAL_ROUTES.terms} className="underline">
+              Terms of Service
+            </Link>
+            {" · "}
+            <Link href={LEGAL_ROUTES.privacy} className="underline">
+              Privacy Policy
+            </Link>
+            {" · "}
+            <Link href={LEGAL_ROUTES.ai} className="underline">
+              AI Transparency
+            </Link>
           </p>
         </div>
       </div>

@@ -1,4 +1,6 @@
 import React from "react";
+import Link from "next/link";
+import { LEGAL_ROUTES, MEDICAL_NOTICE, OPERATOR } from "@/legal/content";
 
 const Footer = () => {
   const currentYear = new Date().getFullYear();
@@ -67,43 +69,35 @@ const Footer = () => {
             </ul>
           </div>
 
-          {/* Compliance */}
+          {/* Legal */}
           <div>
             <h4 className="text-arklife-primary text-xs font-bold uppercase tracking-[0.2em] mb-6">
-              Security
+              Legal
             </h4>
             <ul className="space-y-4 text-sm text-foreground/50">
               <li>
-                <a
-                  href="#"
+                <Link
+                  href={LEGAL_ROUTES.terms}
                   className="hover:text-arklife-primary transition-colors"
                 >
-                  Data Sovereignty
-                </a>
+                  Terms of Service
+                </Link>
               </li>
               <li>
-                <a
-                  href="#"
-                  className="hover:text-arklife-primary transition-colors"
-                >
-                  Encryption Protocol
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
+                <Link
+                  href={LEGAL_ROUTES.privacy}
                   className="hover:text-arklife-primary transition-colors"
                 >
                   Privacy Policy
-                </a>
+                </Link>
               </li>
               <li>
-                <a
-                  href="#"
+                <Link
+                  href={LEGAL_ROUTES.ai}
                   className="hover:text-arklife-primary transition-colors"
                 >
-                  NDA Terms
-                </a>
+                  AI Transparency
+                </Link>
               </li>
             </ul>
           </div>
@@ -132,11 +126,15 @@ const Footer = () => {
           </div>
         </div>
 
+        <p className="text-[11px] leading-relaxed text-foreground/50 mb-6 max-w-3xl">
+          {MEDICAL_NOTICE} In an emergency call 112 / 118.
+        </p>
+
         {/* Bottom Bar */}
         <div className="flex flex-col md:flex-row justify-between items-center pt-8 border-t border-white/5 gap-4">
           <div className="flex items-center gap-6">
             <span className="text-[10px] font-mono text-foreground/30 uppercase">
-              © {currentYear} ArkLife Systems Corp.
+              © {currentYear} {OPERATOR.name} · VAT {OPERATOR.vat}
             </span>
             <span className="text-[10px] font-mono text-foreground/30 uppercase hidden md:block">
               Build v1.0.4-Beta
