@@ -13,7 +13,13 @@ import crypto from "crypto";
 import connectDB from "../config/database";
 import { TERMS_VERSION, consentRecord, hasAcceptedTerms } from "../config/legal";
 import MemoryChunk from "../models/MemoryChunk";
+import MemoryVault from "../models/MemoryVault";
+import Message from "../models/Message";
 import Avatar from "../models/Avatar";
+import { purgeAvatar } from "./avatar.controller";
+import { UPLOAD_BASE as MEMORY_UPLOAD_BASE } from "../config/multer";
+import path from "node:path";
+import fs from "node:fs";
 import { AuthRequest } from "../middleware/auth";
 import axios from "axios";
 
@@ -706,6 +712,62 @@ export class AuthController {
     }
   };
 
+  /**
+   * WITHDRAW CONSENT (GDPR Art. 7(3)). Removes the consent record; from then
+   * on the API refuses everything except profile, accept-terms, logout and
+   * account deletion (see `authenticate`) until consent is given again.
+   */
+  withdrawConsent = async (req: Request, res: Response) => {
+    try {
+      const userId = (req as any).user._id;
+      await User.updateOne({ _id: userId }, { $unset: { termsConsent: 1 } });
+      const user = await User.findById(userId).select("-password");
+      console.log(`[Privacy] consent withdrawn by user ${userId}`);
+      return res.json({ success: true, data: user });
+    } catch (error) {
+      console.error("Withdraw consent error:", error);
+      return res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  };
+
+  /**
+   * DELETE ACCOUNT (GDPR Art. 17). Requires the current password. Removes
+   * every avatar (with its ElevenLabs voice, Cloudinary media, local files,
+   * chats and index), all documents and their files, then the user.
+   */
+  deleteAccount = async (req: Request, res: Response) => {
+    try {
+      const userId = (req as any).user._id;
+      const user = await User.findById(userId);
+      if (!user) {
+        return res.status(404).json({ success: false, message: "User not found" });
+      }
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      if (!password || !(await user.comparePassword(password))) {
+        return res.status(400).json({ success: false, message: "Password is incorrect" });
+      }
+
+      const avatars = await Avatar.find({ userId });
+      for (const a of avatars) await purgeAvatar(a);
+
+      const memoryDir = path.join(MEMORY_UPLOAD_BASE, String(userId));
+      if (fs.existsSync(memoryDir)) fs.rmSync(memoryDir, { recursive: true, force: true });
+      await MemoryVault.deleteMany({ userId });
+      await MemoryChunk.deleteMany({ userId });
+      await Message.deleteMany({ userId });
+      await User.deleteOne({ _id: userId });
+
+      console.log(`[Privacy] account ${userId} deleted (${avatars.length} avatars)`);
+      return res.json({ success: true, message: "Your account and all its data were deleted." });
+    } catch (error) {
+      console.error("Delete account error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "The account could not be deleted. Please try again or contact support.",
+      });
+    }
+  };
+
   getProfile = async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
@@ -849,12 +911,18 @@ export class AuthController {
   updateDetailedProfile = async (req: Request, res: Response) => {
     try {
       const userId = (req as any).user._id;
-      const { firstName, lastName, gender, dob, region, bio, avatar } =
-        req.body;
+      // Only the fields the account actually has (data minimisation).
+      const clean = (v: unknown) =>
+        typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : undefined;
+      const update: Record<string, string> = {};
+      const firstName = clean(req.body?.firstName);
+      const lastName = clean(req.body?.lastName);
+      if (firstName) update.firstName = firstName;
+      if (lastName) update.lastName = lastName;
 
       const updatedUser = await User.findByIdAndUpdate(
         userId,
-        { firstName, lastName, gender, dob, region, bio, avatar },
+        update,
         { new: true, runValidators: true },
       ).select("-password");
 

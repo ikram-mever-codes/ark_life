@@ -33,6 +33,9 @@ router.post("/onboard", authenticate, authController.onboardUser);
 // Protected routes
 router.get("/profile", authenticate, authController.getProfile);
 router.post("/accept-terms", authenticate, authController.acceptTerms);
+// Privacy (GDPR Art. 7(3) and 17)
+router.post("/withdraw-consent", authenticate, authController.withdrawConsent);
+router.delete("/account", authLimiter, authenticate, authController.deleteAccount);
 router.put("/profile", authenticate, authController.updateProfile);
 router.put("/stats", authenticate, authController.getSystemOverview);
 

@@ -7,6 +7,8 @@ import { AuthRequest } from "../middleware/auth";
 import Avatar from "../models/Avatar";
 import User from "../models/User";
 import MemoryVault from "../models/MemoryVault";
+import MemoryChunk from "../models/MemoryChunk";
+import Message from "../models/Message";
 import { AVATAR_UPLOAD_BASE } from "../config/multerAvatar";
 import { createDIDTalk, checkDIDTalkStatus } from "../services/dIdService";
 import Replicate from "replicate";
@@ -120,6 +122,37 @@ function explainElevenLabsError(
       message: providerMessage.slice(0, 300) || null,
     },
   };
+}
+
+/**
+ * Removes everything stored for one avatar, inside and outside ArkLife:
+ * ElevenLabs voice, Cloudinary portrait/video, local photos and voice
+ * samples, its chat history and its document index. Then the avatar itself.
+ * Used by "delete avatar" and by "delete account". External deletions are
+ * best effort (logged, never blocking).
+ */
+export async function purgeAvatar(avatar: { _id: any; voiceId?: string | null }) {
+  const id = avatar._id.toString();
+  await deleteElevenLabsVoice(avatar.voiceId);
+  for (const resource_type of ["image", "video"] as const) {
+    try {
+      await cloudinary.api.delete_resources_by_prefix(`arklife/avatars/${id}`, {
+        resource_type,
+      });
+    } catch (e: any) {
+      console.error(`[Cloudinary] purge ${resource_type} ${id}:`, e?.message || e);
+    }
+  }
+  try {
+    await cloudinary.api.delete_folder(`arklife/avatars/${id}`);
+  } catch {
+    /* folder may not exist */
+  }
+  const dir = path.join(AVATAR_UPLOAD_BASE, id);
+  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  await Message.deleteMany({ avatarId: avatar._id });
+  await MemoryChunk.deleteMany({ avatarId: id });
+  await Avatar.deleteOne({ _id: avatar._id });
 }
 
 /** Best-effort removal of a cloned voice, to free its ElevenLabs slot. */
@@ -418,12 +451,7 @@ export class AvatarController {
         _id: req.params.id,
         userId: req.user?._id,
       });
-      if (avatar) {
-        await deleteElevenLabsVoice(avatar.voiceId); // free the voice slot
-        const dir = path.join(AVATAR_UPLOAD_BASE, avatar._id.toString());
-        if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true });
-        await Avatar.findByIdAndDelete(avatar._id);
-      }
+      if (avatar) await purgeAvatar(avatar);
       return res
         .status(200)
         .json({ success: true, message: "Node terminated" });

@@ -1,473 +1,417 @@
 "use client";
-
-import React, { useState, useEffect } from "react";
-import {
-  User,
-  Shield,
-  CreditCard,
-  Save,
-  Globe,
-  Phone,
-  Mail,
-  Loader2,
-  Camera,
-  Calendar,
-  Fingerprint,
-  Hash,
-  Lock,
-  Zap,
-  Cpu,
-  Orbit,
-  CheckCircle2,
-} from "lucide-react";
-import { useSelector, useDispatch } from "react-redux";
-import { RootState, AppDispatch } from "@/app/Redux/store";
-import {
-  updateDetailedProfileSubmit,
-  changePasswordSubmit,
-  updateSubscriptionSubmit,
-} from "@/api/auth";
+// Settings — Profile, Security and Privacy (consent withdrawal, account
+// deletion). Same dashboard design as the rest of the app; no fake claims.
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useDispatch, useSelector } from "react-redux";
+import { AlertTriangle, Loader2, Lock, ShieldCheck, Trash2, User, X } from "lucide-react";
 import { toast } from "react-hot-toast";
+import { RootState, AppDispatch } from "@/app/Redux/store";
+import { login, logout } from "@/app/Redux/features/userSlice";
+import { changePasswordSubmit, updateDetailedProfileSubmit } from "@/api/auth";
+import { api } from "@/utils/api";
+import { clearTokens } from "@/components/AuthProvider";
+import { LEGAL_ROUTES, OPERATOR } from "@/legal/content";
 
-const SettingsPage = () => {
-  const dispatch = useDispatch<AppDispatch>();
-  const { user } = useSelector((state: RootState) => state.user);
+type Tab = "profile" | "security" | "privacy";
 
-  const [activeTab, setActiveTab] = useState("profile");
-  const [isSaving, setIsSaving] = useState(false);
+const TABS: { id: Tab; label: string; desc: string; icon: React.ReactNode }[] = [
+  { id: "profile", label: "Profile", desc: "Name and e-mail", icon: <User size={18} /> },
+  { id: "security", label: "Security", desc: "Password", icon: <Lock size={18} /> },
+  { id: "privacy", label: "Privacy", desc: "Consent and your data", icon: <ShieldCheck size={18} /> },
+];
 
-  // Form States
-  const [profileData, setProfileData] = useState({
-    firstName: "",
-    lastName: "",
-    gender: "",
-    dob: "",
-    region: "",
-    bio: "",
-    avatar: "",
-  });
+const input =
+  "mt-1 w-full bg-background border border-border rounded-md px-3 py-2.5 text-sm outline-none focus:border-primary disabled:opacity-60";
+const primaryBtn =
+  "h-10 px-5 rounded-md bg-primary text-background text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50";
+const outlineBtn =
+  "h-10 px-5 rounded-md border border-border text-sm font-medium text-foreground-muted hover:text-foreground flex items-center justify-center gap-2 disabled:opacity-50";
 
-  const [securityData, setSecurityData] = useState({
-    oldPassword: "",
-    newPassword: "",
-    confirmPassword: "",
-  });
+const errMsg = (e: any, fallback: string) =>
+  e?.response?.data?.message || e?.message || fallback;
 
-  const [selectedTier, setSelectedTier] = useState<any>(
-    user?.subscriptionTier || "free",
-  );
+export default function SettingsPage() {
+  const { user } = useSelector((s: RootState) => s.user);
+  const [tab, setTab] = useState<Tab>("profile");
 
-  // Sync state with Redux on mount or user change
+  // /settings?tab=privacy opens the Privacy tab (linked from the policy).
   useEffect(() => {
-    if (user) {
-      setProfileData({
-        firstName: user.firstName || "",
-        lastName: user.lastName || "",
-        gender: (user as any).gender || "Male",
-        dob: (user as any).dob?.split("T")[0] || "",
-        region: (user as any).region || "us",
-        bio: (user as any).bio || "",
-        avatar: (user as any).avatar || "",
-      });
-      setSelectedTier(user.subscriptionTier);
-    }
-  }, [user]);
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "profile" || t === "security" || t === "privacy") setTab(t);
+  }, []);
 
-  const handleSave = async () => {
-    setIsSaving(true);
-    try {
-      if (activeTab === "profile") {
-        await updateDetailedProfileSubmit(profileData, dispatch);
-      } else if (activeTab === "security") {
-        if (securityData.newPassword !== securityData.confirmPassword) {
-          toast.error("New signatures do not match.");
-          return;
-        }
-        await changePasswordSubmit({
-          oldPassword: securityData.oldPassword,
-          newPassword: securityData.newPassword,
-        });
-        setSecurityData({
-          oldPassword: "",
-          newPassword: "",
-          confirmPassword: "",
-        });
-      } else if (activeTab === "billing") {
-        await updateSubscriptionSubmit(selectedTier, dispatch);
-      }
-    } catch (err) {
-      console.error("Settings update failed", err);
-    } finally {
-      setIsSaving(false);
-    }
+  const select = (t: Tab) => {
+    setTab(t);
+    window.history.replaceState(null, "", `/settings?tab=${t}`);
   };
 
   return (
-    <div className="min-h-screen bg-[#020202] text-white p-4 lg:p-12 font-sans selection:bg-primary selection:text-black relative overflow-hidden">
-      {/* Background Glows */}
-      <div className="fixed top-0 left-1/4 w-96 h-96 bg-primary/5 blur-[120px] rounded-full pointer-events-none" />
-      <div className="fixed bottom-0 right-1/4 w-96 h-96 bg-blue-500/5 blur-[120px] rounded-full pointer-events-none" />
-
-      <div className="max-w-6xl mx-auto relative z-10">
-        <header className="mb-12 flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-10">
-          <div className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-1 bg-primary rounded-full" />
-              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">
-                System Configuration
-              </span>
-            </div>
-            <h1 className="text-6xl font-black tracking-tighter italic uppercase leading-none">
-              Account{" "}
-              <span
-                className="text-outline text-transparent"
-                style={{ WebkitTextStroke: "1px white" }}
-              >
-                Control
-              </span>
-            </h1>
-          </div>
-          <div className="bg-white/5 backdrop-blur-md border border-white/10 p-4 rounded-2xl flex items-center gap-4 shadow-xl">
-            <div className="text-right">
-              <p className="text-[10px] font-black uppercase text-gray-500">
-                Node Status
-              </p>
-              <p className="text-xs font-mono text-primary italic">
-                Fully Operational
-              </p>
-            </div>
-            <Fingerprint className="text-primary" size={24} />
-          </div>
+    <div className="min-h-screen bg-background text-foreground px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+      <div className="max-w-5xl mx-auto">
+        <header className="pb-6 mb-6 border-b border-border">
+          <p className="hud-label text-primary">Account</p>
+          <h1 className="hud-title text-3xl lg:text-4xl mt-1">Settings</h1>
         </header>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          {/* Sidebar */}
-          <aside className="lg:col-span-3 space-y-3">
-            {[
-              {
-                id: "profile",
-                label: "Identity Profile",
-                icon: <User size={18} />,
-                desc: "Personal Biometrics",
-              },
-              {
-                id: "security",
-                label: "Security Protocol",
-                icon: <Shield size={18} />,
-                desc: "Keys & Encryption",
-              },
-              {
-                id: "billing",
-                label: "Subscription",
-                icon: <CreditCard size={18} />,
-                desc: "Tier Management",
-              },
-            ].map((tab) => (
+        <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-6">
+          <nav aria-label="Settings sections" className="flex lg:flex-col gap-2 overflow-x-auto no-scrollbar">
+            {TABS.map((t) => (
               <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`w-full group text-left p-5 rounded-[24px] border transition-all duration-300 ${activeTab === tab.id ? "bg-primary border-primary text-black shadow-[0_20px_40px_rgba(var(--primary-rgb),0.2)]" : "bg-[#0a0f19]/40 border-white/5 text-gray-400 hover:border-white/20 hover:text-white"}`}
+                key={t.id}
+                onClick={() => select(t.id)}
+                aria-current={tab === t.id ? "page" : undefined}
+                className={`shrink-0 text-left flex items-center gap-3 px-4 py-3 rounded-[10px] border transition-colors ${
+                  tab === t.id
+                    ? "border-primary/50 bg-primary/10 text-primary"
+                    : "border-border bg-surface text-foreground-muted hover:text-foreground"
+                }`}
               >
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`p-2 rounded-xl transition-colors ${activeTab === tab.id ? "bg-black/10" : "bg-white/5 group-hover:bg-white/10"}`}
-                  >
-                    {tab.icon}
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-black uppercase tracking-widest leading-none">
-                      {tab.label}
-                    </p>
-                    <p
-                      className={`text-[9px] mt-1 font-medium opacity-60 ${activeTab === tab.id ? "text-black" : "text-gray-500"}`}
-                    >
-                      {tab.desc}
-                    </p>
-                  </div>
-                </div>
+                {t.icon}
+                <span>
+                  <span className="block text-sm font-medium">{t.label}</span>
+                  <span className="hidden lg:block text-meta text-foreground-subtle">{t.desc}</span>
+                </span>
               </button>
             ))}
-          </aside>
+          </nav>
 
-          {/* Main Content */}
-          <main className="lg:col-span-9">
-            <div className="bg-[#0a0f19]/60 backdrop-blur-xl border border-white/10 rounded-[40px] shadow-2xl relative min-h-[600px]">
-              <div className="p-8 lg:p-12">
-                {activeTab === "profile" && (
-                  <div className="space-y-10 animate-in fade-in slide-in-from-right-4 duration-500">
-                    <div className="flex flex-col sm:flex-row items-center gap-8 bg-white/[0.02] p-8 rounded-[32px] border border-white/5">
-                      <div className="relative group">
-                        <div className="w-32 h-32 rounded-[40px] overflow-hidden border-2 border-primary shadow-[0_0_30px_rgba(var(--primary-rgb),0.2)]">
-                          <img
-                            src={
-                              profileData.avatar ||
-                              "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?q=80&w=1000&auto=format&fit=crop"
-                            }
-                            alt="Bio-Scan"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <button className="absolute -bottom-2 -right-2 bg-white text-black p-3 rounded-2xl shadow-xl hover:scale-110 transition-transform">
-                          <Camera size={18} />
-                        </button>
-                      </div>
-                      <div className="text-center sm:text-left">
-                        <h3 className="text-2xl font-black italic uppercase tracking-tighter">
-                          Identity Visual
-                        </h3>
-                        <p className="text-xs text-gray-500 max-w-[240px] uppercase tracking-widest leading-relaxed">
-                          Neural node ID: {user?.id?.substring(0, 12)}...
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                      <InputGroup
-                        label="First Name"
-                        icon={<Hash size={12} />}
-                        value={profileData.firstName}
-                        onChange={(v) =>
-                          setProfileData({ ...profileData, firstName: v })
-                        }
-                      />
-                      <InputGroup
-                        label="Last Name"
-                        icon={<Hash size={12} />}
-                        value={profileData.lastName}
-                        onChange={(v) =>
-                          setProfileData({ ...profileData, lastName: v })
-                        }
-                      />
-                      <div className="space-y-3">
-                        <label className="text-[10px] font-black uppercase text-gray-500 tracking-[0.2em] flex items-center gap-2">
-                          <Calendar size={12} className="text-primary" /> Date
-                          of Birth
-                        </label>
-                        <input
-                          type="date"
-                          value={profileData.dob}
-                          onChange={(e) =>
-                            setProfileData({
-                              ...profileData,
-                              dob: e.target.value,
-                            })
-                          }
-                          className="w-full bg-black/60 border border-white/10 rounded-[20px] py-4 px-6 focus:border-primary outline-none text-sm text-white"
-                        />
-                      </div>
-                      <div className="space-y-3">
-                        <label className="text-[10px] font-black uppercase text-gray-500 tracking-[0.2em] flex items-center gap-2">
-                          <User size={12} className="text-primary" /> Gender
-                          Identity
-                        </label>
-                        <select
-                          value={profileData.gender}
-                          onChange={(e) =>
-                            setProfileData({
-                              ...profileData,
-                              gender: e.target.value,
-                            })
-                          }
-                          className="w-full bg-black/60 border border-white/10 rounded-[20px] py-4 px-6 focus:border-primary outline-none text-sm font-bold uppercase text-white cursor-pointer appearance-none"
-                        >
-                          <option value="Male">Male</option>
-                          <option value="Female">Female</option>
-                          <option value="Non-binary">Non-binary</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === "security" && (
-                  <div className="space-y-10 animate-in fade-in slide-in-from-right-4 duration-500">
-                    <div className="space-y-2">
-                      <h3 className="text-3xl font-black italic uppercase tracking-tighter">
-                        Authentication Keys
-                      </h3>
-                      <p className="text-xs text-gray-500 uppercase tracking-widest leading-relaxed">
-                        Rotate neural access codes to maintain integrity.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-1 gap-8 max-w-xl">
-                      <div className="space-y-3">
-                        <label className="text-[10px] font-black uppercase text-gray-500 tracking-[0.2em] flex items-center gap-2">
-                          <Lock size={12} className="text-primary" /> Current
-                          Code
-                        </label>
-                        <input
-                          type="password"
-                          value={securityData.oldPassword}
-                          onChange={(e) =>
-                            setSecurityData({
-                              ...securityData,
-                              oldPassword: e.target.value,
-                            })
-                          }
-                          placeholder="••••••••••••"
-                          className="w-full bg-black/40 border border-white/5 rounded-[20px] py-4 px-6 focus:border-primary transition-all outline-none text-white"
-                        />
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-3">
-                          <label className="text-[9px] font-bold text-gray-500 uppercase">
-                            New Signature
-                          </label>
-                          <input
-                            type="password"
-                            value={securityData.newPassword}
-                            onChange={(e) =>
-                              setSecurityData({
-                                ...securityData,
-                                newPassword: e.target.value,
-                              })
-                            }
-                            className="w-full bg-black/40 border border-white/5 rounded-[20px] py-4 px-6 focus:border-primary outline-none text-white text-sm"
-                          />
-                        </div>
-                        <div className="space-y-3">
-                          <label className="text-[9px] font-bold text-gray-500 uppercase">
-                            Confirm Signature
-                          </label>
-                          <input
-                            type="password"
-                            value={securityData.confirmPassword}
-                            onChange={(e) =>
-                              setSecurityData({
-                                ...securityData,
-                                confirmPassword: e.target.value,
-                              })
-                            }
-                            className="w-full bg-black/40 border border-white/5 rounded-[20px] py-4 px-6 focus:border-primary outline-none text-white text-sm"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === "billing" && (
-                  <div className="space-y-10 animate-in fade-in slide-in-from-right-4 duration-500">
-                    <h3 className="text-3xl font-black italic uppercase tracking-tighter">
-                      Data Tiers
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                      {[
-                        {
-                          id: "free",
-                          name: "Observer",
-                          price: "$0",
-                          icon: <Orbit size={20} />,
-                          features: ["Standard Latency", "10GB Storage"],
-                        },
-                        {
-                          id: "pro",
-                          name: "Architect",
-                          price: "$49",
-                          icon: <Cpu size={20} />,
-                          features: ["Low Latency Hub", "500GB Storage"],
-                        },
-                        {
-                          id: "business",
-                          name: "Overlord",
-                          price: "$199",
-                          icon: <Zap size={20} />,
-                          features: ["Zero Latency", "Unlimited Storage"],
-                        },
-                      ].map((tier) => (
-                        <div
-                          key={tier.id}
-                          onClick={() => setSelectedTier(tier.id)}
-                          className={`relative p-6 rounded-[32px] border transition-all cursor-pointer ${selectedTier === tier.id ? "bg-white/5 border-primary shadow-[0_0_30px_rgba(var(--primary-rgb),0.1)]" : "bg-black/20 border-white/5 hover:border-white/20"}`}
-                        >
-                          {selectedTier === tier.id && (
-                            <div className="absolute top-4 right-4 text-primary animate-pulse">
-                              <CheckCircle2 size={20} />
-                            </div>
-                          )}
-                          <div
-                            className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-6 ${selectedTier === tier.id ? "bg-primary text-black" : "bg-white/5 text-white"}`}
-                          >
-                            {tier.icon}
-                          </div>
-                          <p className="text-[10px] font-black uppercase text-gray-500">
-                            {tier.name}
-                          </p>
-                          <p className="text-3xl font-black italic mt-1">
-                            {tier.price}
-                          </p>
-                          <ul className="mt-6 space-y-3">
-                            {tier.features.map((f, i) => (
-                              <li
-                                key={i}
-                                className="text-[9px] uppercase tracking-widest text-gray-400 flex items-center gap-2"
-                              >
-                                <div className="w-1 h-1 bg-white/20 rounded-full" />{" "}
-                                {f}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <footer className="mt-12 pt-10 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-6">
-                  <div className="flex items-center gap-4">
-                    <div className="w-2 h-2 bg-primary rounded-full animate-pulse shadow-[0_0_10px_rgba(var(--primary-rgb),1)]" />
-                    <p className="text-[9px] font-mono text-gray-500 uppercase tracking-widest">
-                      End-to-End Encryption Active
-                    </p>
-                  </div>
-                  <button
-                    onClick={handleSave}
-                    disabled={isSaving}
-                    className="w-full sm:w-auto px-12 py-5 bg-primary text-black rounded-2xl font-black uppercase tracking-[0.2em] text-[11px] flex items-center justify-center gap-3 hover:shadow-[0_0_50px_rgba(var(--primary-rgb),0.4)] transition-all active:scale-95 disabled:opacity-50"
-                  >
-                    {isSaving ? (
-                      <Loader2 size={18} className="animate-spin" />
-                    ) : (
-                      <Save size={18} />
-                    )}
-                    {isSaving
-                      ? "Synchronizing..."
-                      : activeTab === "billing"
-                        ? "Confirm Tier Change"
-                        : "Update Identity"}
-                  </button>
-                </footer>
+          <main className="min-w-0">
+            {!user ? (
+              <div className="twin-card p-8 flex justify-center">
+                <Loader2 className="animate-spin text-primary" />
               </div>
-            </div>
+            ) : tab === "profile" ? (
+              <ProfileTab />
+            ) : tab === "security" ? (
+              <SecurityTab />
+            ) : (
+              <PrivacyTab />
+            )}
           </main>
         </div>
       </div>
     </div>
   );
-};
+}
 
-const InputGroup = ({
-  label,
-  value,
-  icon,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  icon: any;
-  onChange: (v: string) => void;
-}) => (
-  <div className="space-y-3">
-    <label className="text-[10px] font-black uppercase text-gray-500 tracking-[0.2em] flex items-center gap-2">
-      <span className="text-primary">{icon}</span> {label}
+// ─── Profile ───────────────────────────────────────────────────────────
+function ProfileTab() {
+  const dispatch = useDispatch<AppDispatch>();
+  const { user } = useSelector((s: RootState) => s.user);
+  const [firstName, setFirstName] = useState(user?.firstName || "");
+  const [lastName, setLastName] = useState(user?.lastName || "");
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (!firstName.trim()) return toast.error("Please enter your first name");
+    setSaving(true);
+    try {
+      await updateDetailedProfileSubmit({ firstName, lastName }, dispatch);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="twin-card p-5 lg:p-6">
+      <h2 className="hud-title text-lg">Profile</h2>
+      <p className="text-sm text-foreground-muted mt-1 mb-6">
+        This is all the personal data your account holds. Avatar details are edited on
+        each avatar.
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+        <label>
+          <span className="hud-label">First name</span>
+          <input className={input} value={firstName} maxLength={60} onChange={(e) => setFirstName(e.target.value)} />
+        </label>
+        <label>
+          <span className="hud-label">Last name</span>
+          <input className={input} value={lastName} maxLength={60} onChange={(e) => setLastName(e.target.value)} />
+        </label>
+        <label className="sm:col-span-2">
+          <span className="hud-label">E-mail</span>
+          <input className={input} value={user?.email || ""} disabled />
+          <span className="text-meta text-foreground-subtle">
+            {user?.isEmailVerified ? "Verified" : "Not verified"} · used to sign in
+          </span>
+        </label>
+      </div>
+      <div className="mt-6">
+        <button onClick={save} disabled={saving} className={primaryBtn}>
+          {saving && <Loader2 size={15} className="animate-spin" />} Save changes
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ─── Security ──────────────────────────────────────────────────────────
+function SecurityTab() {
+  const [form, setForm] = useState({ oldPassword: "", newPassword: "", confirmPassword: "" });
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (!form.oldPassword || !form.newPassword) return toast.error("Please fill in all fields");
+    if (form.newPassword !== form.confirmPassword) return toast.error("The new passwords don't match");
+    setSaving(true);
+    try {
+      const res: any = await changePasswordSubmit({
+        oldPassword: form.oldPassword,
+        newPassword: form.newPassword,
+      });
+      if (res?.success) setForm({ oldPassword: "", newPassword: "", confirmPassword: "" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const field = (k: keyof typeof form, label: string, autoComplete: string) => (
+    <label>
+      <span className="hud-label">{label}</span>
+      <input
+        type="password"
+        autoComplete={autoComplete}
+        className={input}
+        value={form[k]}
+        onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+      />
     </label>
-    <input
-      type="text"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full bg-black/60 border border-white/10 rounded-[20px] py-4 px-6 focus:border-primary outline-none transition-all text-sm font-medium text-white"
-    />
-  </div>
-);
+  );
 
-export default SettingsPage;
+  return (
+    <section className="twin-card p-5 lg:p-6">
+      <h2 className="hud-title text-lg">Password</h2>
+      <p className="text-sm text-foreground-muted mt-1 mb-6">
+        Use at least 6 characters. A longer password with a mix of letters, numbers and
+        symbols is safer.
+      </p>
+      <div className="grid gap-4 max-w-md">
+        {field("oldPassword", "Current password", "current-password")}
+        {field("newPassword", "New password", "new-password")}
+        {field("confirmPassword", "Repeat new password", "new-password")}
+      </div>
+      <div className="mt-6">
+        <button onClick={save} disabled={saving} className={primaryBtn}>
+          {saving && <Loader2 size={15} className="animate-spin" />} Change password
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ─── Privacy ───────────────────────────────────────────────────────────
+function PrivacyTab() {
+  const { user } = useSelector((s: RootState) => s.user);
+  const [dialog, setDialog] = useState<null | "withdraw" | "delete">(null);
+  const consent = user?.termsConsent;
+  const acceptedOn = consent?.acceptedAt
+    ? new Date(consent.acceptedAt).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })
+    : null;
+
+  return (
+    <div className="space-y-5">
+      <section className="twin-card p-5 lg:p-6">
+        <h2 className="hud-title text-lg">Your consent</h2>
+        <p className="text-sm text-foreground-muted mt-1">
+          {acceptedOn
+            ? `You accepted the Terms of Service (version ${consent?.version}) on ${acceptedOn}.`
+            : "No consent is recorded for this account."}
+        </p>
+        <p className="text-sm text-foreground-muted mt-3 max-w-2xl">
+          You can withdraw your consent at any time. Ark Life then stops processing your
+          data and you can't use the app until you accept the Terms again. Your data is
+          kept until you delete your account.
+        </p>
+        <div className="flex flex-wrap gap-3 mt-5">
+          <button onClick={() => setDialog("withdraw")} className={outlineBtn}>
+            Withdraw consent
+          </button>
+          <Link href={LEGAL_ROUTES.terms} className={outlineBtn}>
+            Terms of Service
+          </Link>
+          <Link href={LEGAL_ROUTES.privacy} className={outlineBtn}>
+            Privacy Policy
+          </Link>
+        </div>
+      </section>
+
+      <section className="twin-card p-5 lg:p-6 border-error/30">
+        <h2 className="hud-title text-lg text-error">Delete account</h2>
+        <p className="text-sm text-foreground-muted mt-1 max-w-2xl">
+          Permanently deletes your account and everything in it: avatars, photos, voice
+          recordings and cloned voices, conversations, and all your documents, including
+          clinical records. This cannot be undone.
+        </p>
+        <p className="text-meta text-foreground-subtle mt-2">
+          Questions about your data: {OPERATOR.name}.
+        </p>
+        <div className="mt-5">
+          <button
+            onClick={() => setDialog("delete")}
+            className="h-10 px-5 rounded-md border border-error/50 text-error text-sm font-semibold flex items-center gap-2 hover:bg-error/10"
+          >
+            <Trash2 size={15} /> Delete my account
+          </button>
+        </div>
+      </section>
+
+      {dialog === "withdraw" && <WithdrawDialog onClose={() => setDialog(null)} />}
+      {dialog === "delete" && <DeleteDialog onClose={() => setDialog(null)} />}
+    </div>
+  );
+}
+
+function Dialog({
+  title,
+  danger,
+  onClose,
+  children,
+}: {
+  title: string;
+  danger?: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  if (!mounted) return null;
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] bg-overlay backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
+      <div
+        className="ui-panel-elevated w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-lg p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <h3 className={`hud-title text-base flex items-center gap-2 ${danger ? "text-error" : ""}`}>
+            {danger && <AlertTriangle size={18} />} {title}
+          </h3>
+          <button onClick={onClose} className="p-1 text-foreground-muted hover:text-foreground" aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function WithdrawDialog({ onClose }: { onClose: () => void }) {
+  const dispatch = useDispatch<AppDispatch>();
+  const [busy, setBusy] = useState(false);
+
+  const withdraw = async () => {
+    setBusy(true);
+    try {
+      const res: any = await api.post("/api/v1/auth/withdraw-consent");
+      // The consent gate takes over the app until consent is given again.
+      if (res?.success) dispatch(login(res.data));
+    } catch {
+      setBusy(false); // the API client already shows the error
+    }
+  };
+
+  return (
+    <Dialog title="Withdraw consent?" onClose={onClose}>
+      <p className="text-sm text-foreground-muted">
+        Ark Life will stop processing your data. You won't be able to use the app until
+        you accept the Terms of Service again. Your data stays stored until you delete
+        your account.
+      </p>
+      <div className="flex flex-col-reverse sm:flex-row gap-3 mt-6">
+        <button onClick={onClose} className={`${outlineBtn} flex-1`}>
+          Cancel
+        </button>
+        <button onClick={withdraw} disabled={busy} className={`${primaryBtn} flex-1`}>
+          {busy && <Loader2 size={15} className="animate-spin" />} Withdraw consent
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function DeleteDialog({ onClose }: { onClose: () => void }) {
+  const dispatch = useDispatch<AppDispatch>();
+  const router = useRouter();
+  const [password, setPassword] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res: any = await api.delete("/api/v1/auth/account", { data: { password } });
+      if (!res?.success) throw new Error(res?.message);
+      clearTokens();
+      dispatch(logout());
+      toast.success("Your account and all its data were deleted.");
+      router.replace("/login");
+    } catch (e) {
+      setError(errMsg(e, "The account could not be deleted."));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title="Delete your account?" danger onClose={onClose}>
+      <p className="text-sm text-foreground-muted">
+        This permanently deletes your account, avatars, photos, voice recordings and
+        cloned voices, conversations and documents. It cannot be undone.
+      </p>
+      <label className="block mt-4">
+        <span className="hud-label">Your password</span>
+        <input
+          type="password"
+          autoComplete="current-password"
+          autoFocus
+          className={input}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      <label className="flex items-start gap-2 mt-4 text-sm text-foreground-muted cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-[var(--error)]"
+          checked={confirmed}
+          onChange={(e) => setConfirmed(e.target.checked)}
+        />
+        I understand that all my data will be permanently deleted.
+      </label>
+      {error && <p className="text-sm text-error mt-3">{error}</p>}
+      <div className="flex flex-col-reverse sm:flex-row gap-3 mt-6">
+        <button onClick={onClose} className={`${outlineBtn} flex-1`}>
+          Cancel
+        </button>
+        <button
+          onClick={remove}
+          disabled={busy || !password || !confirmed}
+          className="flex-1 h-10 px-5 rounded-md bg-error text-background text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-40"
+        >
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Delete
+          permanently
+        </button>
+      </div>
+    </Dialog>
+  );
+}

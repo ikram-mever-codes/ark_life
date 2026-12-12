@@ -647,7 +647,7 @@ const AvatarChatPage = () => {
                     Recording — tap the microphone to send
                   </p>
                 ) : (
-                  <MedicalNotice />
+                  <MedicalNotice chat />
                 )}
               </div>
             </div>

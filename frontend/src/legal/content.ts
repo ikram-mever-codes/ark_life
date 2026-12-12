@@ -44,6 +44,10 @@ export const CONSENT_POINTS: { title: string; text: string }[] = [
 export const MEDICAL_NOTICE =
   "Notice: Ark Life does not provide medical advice. Content consists of informational starting points for further exploration; if needed, consult a doctor.";
 
+/** Extra line shown in the chat (data minimisation). */
+export const HEALTH_DATA_NOTICE =
+  "The assistant is not a medical service. Please don't enter health data that isn't necessary for your question.";
+
 /** A block of an article: a paragraph or a bullet list. */
 export type LegalBlock = string | { list: string[] };
 export type LegalArticle = { title: string; body: LegalBlock[] };
