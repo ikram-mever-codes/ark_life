@@ -16,7 +16,6 @@
 
 import { Response } from "express";
 import mongoose from "mongoose";
-import { GoogleGenAI } from "@google/genai";
 import { AuthRequest } from "../middleware/auth";
 import Avatar from "../models/Avatar";
 import Message from "../models/Message";
@@ -24,19 +23,13 @@ import User from "../models/User";
 import MemoryVault from "../models/MemoryVault";
 import MemoryChunk from "../models/MemoryChunk";
 import { findTopChunksByKeyword } from "../services/keywordResearchService";
+import { generateWithFallback } from "../services/geminiService";
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 const HISTORY_MESSAGES = Number(process.env.CHAT_HISTORY_MESSAGES) || 16;
 /** If all of the user's document text fits in this many characters, send it all. */
 const FULL_CONTEXT_CHAR_LIMIT =
   Number(process.env.CHAT_FULL_CONTEXT_CHARS) || 120_000;
 const TOP_K_CHUNKS = 10;
-
-let ai: GoogleGenAI | null = null;
-const getAi = () => {
-  if (!ai) ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  return ai;
-};
 
 const resolveMasterVideoUrl = (storedUrl: string | null | undefined): string =>
   storedUrl || "";
@@ -253,7 +246,7 @@ export class ChatController {
         cleanQueryForSearch(message) || message,
       );
       console.log(
-        `[Chat] model=${MODEL} history=${history.length} docMode=${mode} sources=${sources.length}`,
+        `[Chat] history=${history.length} docMode=${mode} sources=${sources.length}`,
       );
 
       // 3. Build turns: history + current message (with document context)
@@ -277,8 +270,7 @@ export class ChatController {
       else contents.push({ role: "user", parts: [{ text: currentTurn }] });
 
       // 4. Call Gemini
-      const response = await getAi().models.generateContent({
-        model: MODEL,
+      const { response, model } = await generateWithFallback({
         contents,
         config: {
           systemInstruction: buildSystemInstruction({
@@ -294,7 +286,7 @@ export class ChatController {
       });
       const finish = response.candidates?.[0]?.finishReason;
       if (finish && finish !== "STOP") {
-        console.warn(`[Chat] Gemini finishReason=${finish}`);
+        console.warn(`[Chat] ${model} finishReason=${finish}`);
       }
 
       const replyText =
@@ -333,7 +325,10 @@ export class ChatController {
       const code =
         upstream === 429
           ? "ai_rate_limited"
-          : upstream === 401 || upstream === 403
+          : upstream === 401 ||
+              upstream === 403 ||
+              // Google answers 400, not 401, when the key is invalid or expired
+              (upstream === 400 && /api key/i.test(String(err?.message)))
             ? "ai_auth_failed"
             : "ai_unavailable";
       return res.status(upstream === 429 ? 429 : 502).json({
